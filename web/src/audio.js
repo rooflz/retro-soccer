@@ -128,6 +128,18 @@ const DEFAULT_EVENTS = {
     volume: 0.85,
     synth: { type: 'intercept', freq: 360, endFreq: 1320, duration: 0.18, gain: 0.48 },
   },
+  blunder_whiff: {
+    volume: 0.9,
+    synth: { type: 'blunder_whiff', freq: 780, endFreq: 145, duration: 0.56, gain: 0.62 },
+  },
+  blunder_shank: {
+    volume: 0.9,
+    synth: { type: 'blunder_shank', freq: 280, endFreq: 520, duration: 0.66, gain: 0.6 },
+  },
+  blunder_trickle: {
+    volume: 0.85,
+    synth: { type: 'blunder_trickle', freq: 240, endFreq: 95, duration: 0.34, gain: 0.52 },
+  },
 };
 
 function clampFreq(hz, sampleRate) {
@@ -927,6 +939,87 @@ export class AudioEngine {
         this._playOsc('triangle', now, Math.min(0.11, dur * 0.65), f0, f1, 0.62, 0.003, true, bus);
         primaryOsc = this._playOsc('sine', now + 0.05, Math.max(0.12, dur * 0.72), 1180 * pitch, 1560 * pitch, 0.38, 0.003, true, bus);
         this._playNoise(now, 0.075, 0.34, 'bandpass', 1200 * pitch, 3900 * pitch, 2.3, bus);
+        break;
+      }
+      case 'blunder_whiff': {
+        // Big comical air-swing WHOOOSH + classic descending slide-whistle + rubbery faceplant SPLAT!
+        const bus = ctx.createGain();
+        bus.gain.setValueAtTime(Math.min(0.94, gainVal * 1.1), now);
+        bus.connect(this.masterGain);
+
+        // Air-swing whoosh rushing past empty air.
+        this._playNoise(now, 0.16, 0.62, 'bandpass', 380 * pitch, 2900 * pitch, 1.8, bus);
+        this._playNoise(now + 0.1, 0.18, 0.45, 'bandpass', 2400 * pitch, 460 * pitch, 1.6, bus);
+
+        // Classic descending slide whistle with playful wobble.
+        const whistleDur = dur * 0.72;
+        const whistleOsc = this._playOsc('sine', now + 0.03, whistleDur, f0, f1, 0.68, 0.012, true, bus);
+        const lfo = ctx.createOscillator();
+        const lfoGain = ctx.createGain();
+        lfo.frequency.setValueAtTime(16, now + 0.03);
+        lfoGain.gain.setValueAtTime(24 * pitch, now + 0.03);
+        lfo.connect(lfoGain);
+        lfoGain.connect(whistleOsc.frequency);
+        lfo.start(now + 0.03);
+        lfo.stop(now + 0.05 + whistleDur);
+
+        // Low rubbery faceplant SPLAT!
+        const splatAt = now + dur * 0.64;
+        primaryOsc = this._playOsc('sine', splatAt, 0.2, 138 * pitch, 44 * pitch, 0.9, 0.004, true, bus);
+        this._playOsc('triangle', splatAt, 0.13, 210 * pitch, 62 * pitch, 0.42, 0.004, true, bus);
+        this._playNoise(splatAt, 0.14, 0.56, 'bandpass', 920 * pitch, 210 * pitch, 2.1, bus);
+        break;
+      }
+      case 'blunder_shank': {
+        // Springy cartoon BOING! + cheeky sad horn wah-wah!
+        const bus = ctx.createGain();
+        bus.gain.setValueAtTime(Math.min(0.92, gainVal * 1.1), now);
+        bus.connect(this.masterGain);
+
+        // Cartoon spring BOING with rapid frequency wobble.
+        const boing = this._playOsc('triangle', now, 0.24, f0, f1 * 0.86, 0.62, 0.005, true, bus);
+        const springLfo = ctx.createOscillator();
+        const springGain = ctx.createGain();
+        springLfo.frequency.setValueAtTime(28, now);
+        springGain.gain.setValueAtTime(68 * pitch, now);
+        springGain.gain.exponentialRampToValueAtTime(4 * pitch, now + 0.23);
+        springLfo.connect(springGain);
+        springGain.connect(boing.frequency);
+        springLfo.start(now);
+        springLfo.stop(now + 0.26);
+        this._playNoise(now, 0.055, 0.34, 'highpass', 1700 * pitch, 700 * pitch, 1.2, bus);
+
+        // Cheeky muted sad trombone "wah-wah".
+        const wahFilter = ctx.createBiquadFilter();
+        wahFilter.type = 'lowpass';
+        wahFilter.frequency.setValueAtTime(clampFreq(1150 * pitch, ctx.sampleRate), now + 0.18);
+        wahFilter.Q.setValueAtTime(3.0, now + 0.18);
+        wahFilter.connect(bus);
+
+        this._playOsc('sawtooth', now + 0.19, 0.19, 349.23 * pitch, 329.63 * pitch, 0.36, 0.02, false, wahFilter);
+        primaryOsc = this._playOsc('sawtooth', now + 0.39, Math.max(0.26, dur - 0.36), 311.13 * pitch, 246.94 * pitch, 0.4, 0.02, false, wahFilter);
+        const droopLfo = ctx.createOscillator();
+        const droopGain = ctx.createGain();
+        droopLfo.frequency.setValueAtTime(6.5, now + 0.39);
+        droopGain.gain.setValueAtTime(7 * pitch, now + 0.39);
+        droopLfo.connect(droopGain);
+        droopGain.connect(primaryOsc.frequency);
+        droopLfo.start(now + 0.39);
+        droopLfo.stop(now + dur + 0.08);
+        break;
+      }
+      case 'blunder_trickle': {
+        // Tiny sad rubber pffft-squeak!
+        const bus = ctx.createGain();
+        bus.gain.setValueAtTime(Math.min(0.92, gainVal * 1.1), now);
+        bus.connect(this.masterGain);
+
+        // Deflated "pffft" puff.
+        this._playNoise(now, 0.14, 0.56, 'bandpass', 1050 * pitch, 310 * pitch, 2.6, bus);
+        // Comedic rubber squeak sliding down.
+        this._playOsc('sine', now + 0.03, 0.16, 640 * pitch, 220 * pitch, 0.45, 0.006, true, bus);
+        // Limp little boot scuff thud.
+        primaryOsc = this._playOsc('triangle', now + 0.01, Math.max(0.18, dur * 0.68), f0, f1, 0.5, 0.005, true, bus);
         break;
       }
       case 'thump':

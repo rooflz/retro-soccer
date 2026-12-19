@@ -156,3 +156,50 @@ func TestComputeAwardsSoloAndZeroStatsFallback(t *testing.T) {
 		t.Fatalf("expected 0 awards for nil input, got %d", len(got))
 	}
 }
+
+func TestSundayLeagueLegendAward(t *testing.T) {
+	candidates := []AwardCandidate{
+		{
+			PlayerID:   "p1",
+			PlayerName: "BangerMan",
+			Team:       0,
+			Stats:      PlayerStats{Goals: 3},
+		},
+		{
+			PlayerID:   "p2",
+			PlayerName: "RowZ",
+			Team:       1,
+			Stats:      PlayerStats{ShotBlunders: 2, DiveWhiffs: 2},
+		},
+		{
+			PlayerID:   "p3",
+			PlayerName: "Flopper",
+			Team:       1,
+			Stats:      PlayerStats{DiveWhiffs: 2},
+		},
+	}
+
+	awards := ComputeAwards(candidates)
+	awardByID := make(map[string]struct{ title, stat string }, 3)
+	for _, a := range awards {
+		awardByID[a.PlayerID] = struct{ title, stat string }{a.Title, a.StatLine}
+	}
+
+	if awardByID["p1"].title != AwardMVP {
+		t.Errorf("p1 = %q, want %q", awardByID["p1"].title, AwardMVP)
+	}
+	if awardByID["p2"].title != AwardSundayLeague || awardByID["p2"].stat != "2 shot blunders" {
+		t.Errorf("p2 = %+v, want %q / %q", awardByID["p2"], AwardSundayLeague, "2 shot blunders")
+	}
+	if awardByID["p3"].title != AwardBellyFlopChamp {
+		t.Errorf("p3 = %q, want %q", awardByID["p3"].title, AwardBellyFlopChamp)
+	}
+
+	// Single blunder also qualifies when uncontested.
+	single := ComputeAwards([]AwardCandidate{
+		{PlayerID: "p1", PlayerName: "Oops", Team: 0, Stats: PlayerStats{ShotBlunders: 1}},
+	})
+	if len(single) != 1 || single[0].Title != AwardSundayLeague || single[0].StatLine != "1 shot blunder" {
+		t.Fatalf("single blunder award = %+v, want %q / %q", single, AwardSundayLeague, "1 shot blunder")
+	}
+}

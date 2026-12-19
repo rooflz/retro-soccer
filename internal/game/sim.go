@@ -18,7 +18,8 @@ const (
 	bangerShockwaveSpeed  = 30.0
 	goalShockwaveStun     = 0.5
 	assistWindowSec       = 4.0
-	megaShotMinNormCharge   = 0.62
+	megaShotMinNormCharge    = 0.60
+	megaShotMaxNormCharge    = 0.96
 	oneTimerWindowSec       = 0.45
 	selfFlickVolleyWindowSec = 0.85
 	trivelaRampTimeSec      = 0.14
@@ -1363,29 +1364,15 @@ func (s *Sim) performShot(p *Player) {
 	greenStart := cfgShot.GreenZoneStart
 	greenEnd := cfgShot.GreenZoneEnd
 	if isOneTimer {
-		greenStart = math.Max(0, greenStart-0.08)
-		greenEnd = math.Min(0.94, greenEnd+0.08)
+		greenStart = math.Max(cfgShot.AwfulEarlyEnd+0.05, greenStart-0.08)
+		greenEnd = math.Min(0.96, greenEnd+0.08)
 	}
 
-	quality := protocol.QualityEarly
-	isOvercharged := false
-	if normCharge >= greenStart && normCharge <= greenEnd {
-		quality = protocol.QualityGreen
-	} else if normCharge > greenEnd {
-		quality = protocol.QualityLate
-		if normCharge >= cfgShot.OverchargeThreshold {
-			isOvercharged = true
-		}
-	}
-
-	isMega := p.Super >= 100.0 && shotType == protocol.ShotPower && normCharge >= megaShotMinNormCharge
+	isMega := p.Super >= 100.0 && shotType == protocol.ShotPower && normCharge >= megaShotMinNormCharge && normCharge <= megaShotMaxNormCharge
 	clearing := s.isClearingShot(p)
 
 	goalX := s.targetGoalX(p.Team)
 	targetZ := aimZ * (s.Cfg.Pitch.GoalHalfWidth - 0.35)
-	if isOvercharged && !clearing {
-		targetZ += (rand.Float64()*2.0 - 1.0) * 1.8
-	}
 
 	var dirX, dirZ float64
 	dist := 12.0
@@ -1402,6 +1389,186 @@ func (s *Sim) performShot(p *Player) {
 			dirX, dirZ = 1, 0
 		} else {
 			dirX, dirZ = -1, 0
+		}
+	}
+
+	// Tier 1: Awful Early panic mash blunder (< AwfulEarlyEnd).
+	if normCharge < cfgShot.AwfulEarlyEnd {
+		if s.Phase != protocol.PhaseWarmup {
+			p.Stats.ShotBlunders++
+		}
+		fx, fz := dirX, dirZ
+		p.Rot = math.Atan2(fx, fz)
+
+		b.Owner = ""
+		b.Mega = false
+		b.Fire = false
+		b.SpinY = 0
+		b.SpinDip = 0
+		b.FlightTime = 0
+		b.Perfect = false
+		b.clearShotMeta()
+		b.LastPassFromID = ""
+		b.LastPassTime = 0
+		b.LastFlickFromID = ""
+		b.LastFlickTime = 0
+		p.Charging = false
+		p.Charge = 0
+		p.AimZ = 0
+		p.ShotType = ""
+		p.PickupCooldown = 0.55
+		s.recordBallTouch(p.ID, p.Team)
+
+		var blunderType, bannerText, phrase string
+		switch (s.Tick + uint64(len(p.ID)) + uint64(p.Stats.ShotBlunders)) % 2 {
+		case 0:
+			blunderType = protocol.BlunderTrickle
+			b.VX = fx * 5.6
+			b.VZ = fz * 5.6
+			b.VY = 0.35
+			b.SpinY = 0
+			p.State = protocol.StateSlideRecover
+			p.Stun = 0.38
+			bannerText = "SCUFFED IT!!"
+			phrase = "OOPS!"
+		default:
+			blunderType = protocol.BlunderWhiff
+			p.State = protocol.StateBellyFlop
+			p.Stun = 0.62
+			p.VX = fx * 7.5
+			p.VZ = fz * 7.5
+			b.VX = fx * 2.8
+			b.VZ = fz * 2.8
+			b.VY = 0.4
+			b.SpinY = 0
+			bannerText = "TRIPPED!!"
+			phrase = "WHOA!!"
+		}
+
+		s.emit(protocol.EventMsg{
+			Type:        protocol.TypeEvent,
+			Event:       protocol.EventShotBlunder,
+			PlayerID:    p.ID,
+			ShotType:    shotType,
+			Quality:     protocol.QualityAwfulEarly,
+			BlunderType: blunderType,
+			X:           b.X,
+			Z:           b.Z,
+			BannerText:  bannerText,
+			Phrase:      phrase,
+		})
+		return
+	}
+
+	// Tier 4: Awful Late overcooked disaster (>= OverchargeThreshold and not Mega/OneTimer-extended green).
+	if normCharge >= cfgShot.OverchargeThreshold && normCharge > greenEnd && !isMega {
+		if s.Phase != protocol.PhaseWarmup {
+			p.Stats.ShotBlunders++
+		}
+		fx, fz := dirX, dirZ
+		p.Rot = math.Atan2(fx, fz)
+
+		b.Owner = ""
+		b.Mega = false
+		b.Fire = false
+		b.SpinY = 0
+		b.SpinDip = 0
+		b.FlightTime = 0
+		b.Perfect = false
+		b.clearShotMeta()
+		b.LastPassFromID = ""
+		b.LastPassTime = 0
+		b.LastFlickFromID = ""
+		b.LastFlickTime = 0
+		p.Charging = false
+		p.Charge = 0
+		p.AimZ = 0
+		p.ShotType = ""
+		p.PickupCooldown = 0.65
+		s.recordBallTouch(p.ID, p.Team)
+
+		var blunderType, bannerText, phrase string
+		switch (s.Tick + uint64(len(p.ID)) + uint64(p.Stats.ShotBlunders)) % 3 {
+		case 0:
+			blunderType = protocol.BlunderWhiff
+			p.State = protocol.StateBellyFlop
+			p.Stun = 0.75
+			p.VX = fx * 9.5
+			p.VZ = fz * 9.5
+			b.VX = fx * 2.4
+			b.VZ = fz * 2.4
+			b.VY = 0.5
+			b.SpinY = 0
+			bannerText = "SWING & A MISS!!"
+			phrase = "MY ANKLE!"
+		case 1:
+			blunderType = protocol.BlunderShank
+			sign := 1.0
+			if (s.Tick+uint64(p.Stats.ShotBlunders))%2 == 1 {
+				sign = -1.0
+			}
+			ang := sign * (42.0 * math.Pi / 180.0)
+			cosA, sinA := math.Cos(ang), math.Sin(ang)
+			sx := fx*cosA - fz*sinA
+			sz := fx*sinA + fz*cosA
+			b.VX = sx * 19.5
+			b.VZ = sz * 19.5
+			b.VY = 19.5
+			b.SpinY = 0
+			p.State = protocol.StateSlideRecover
+			p.Stun = 0.48
+			p.VX = -fx * 5.0
+			p.VZ = -fz * 5.0
+			bannerText = "ROW Z!!"
+			phrase = "FORE!!"
+		default:
+			blunderType = protocol.BlunderTrickle
+			b.VX = fx * 5.0
+			b.VZ = fz * 5.0
+			b.VY = 0.35
+			b.SpinY = 0
+			p.State = protocol.StateSlideRecover
+			p.Stun = 0.55
+			p.VX = fx * 6.0
+			p.VZ = fz * 6.0
+			bannerText = "TWO LEFT FEET!!"
+			phrase = "MY BAD!"
+		}
+
+		s.emit(protocol.EventMsg{
+			Type:        protocol.TypeEvent,
+			Event:       protocol.EventShotBlunder,
+			PlayerID:    p.ID,
+			ShotType:    shotType,
+			Quality:     protocol.QualityLate,
+			BlunderType: blunderType,
+			X:           b.X,
+			Z:           b.Z,
+			BannerText:  bannerText,
+			Phrase:      phrase,
+		})
+		return
+	}
+
+	quality := protocol.QualityEarly
+	if normCharge >= greenStart && normCharge <= greenEnd {
+		quality = protocol.QualityGreen
+	} else if normCharge > greenEnd {
+		if normCharge < cfgShot.OverchargeThreshold {
+			quality = protocol.QualityLateYellow
+		} else {
+			quality = protocol.QualityLate
+		}
+	}
+	isYellow := quality == protocol.QualityEarly || quality == protocol.QualityLateYellow
+
+	if isYellow && !isMega && !clearing {
+		targetZ += yellowAimScatter(s.Tick, p.ID, p.Charge, aimZ, dist, cfgShot.YellowScatterMeters)
+		dx := goalX - b.X
+		dz := targetZ - b.Z
+		dist = math.Hypot(dx, dz)
+		if dist > 1e-4 {
+			dirX, dirZ = dx/dist, dz/dist
 		}
 	}
 
@@ -1469,11 +1636,9 @@ func (s *Sim) performShot(p *Player) {
 		curveMult = cfgShot.GreenCurveBonus
 		b.Perfect = true
 		b.WasPerfect = true
-	case protocol.QualityLate:
-		curveMult = 0.85
-		if isOvercharged {
-			powerMult = 0.96
-		}
+	case protocol.QualityEarly, protocol.QualityLateYellow:
+		powerMult = cfgShot.YellowPowerMult
+		curveMult = cfgShot.YellowCurveMult
 	}
 	if p.OnFire {
 		powerMult *= onFireShotMult
@@ -1484,9 +1649,6 @@ func (s *Sim) performShot(p *Player) {
 	case protocol.ShotCurler:
 		speed = (cfgShot.MinShotSpeed + (cfgShot.MaxShotSpeed-cfgShot.MinShotSpeed)*t) * 0.88 * powerMult
 		b.VY = 3.2 + 4.0*t
-		if isOvercharged {
-			b.VY += 2.5
-		}
 		b.SpinDip = 6.5
 		if !clearing {
 			spinMag := cfgShot.CurlerSpin * (0.65 + 0.55*t) * curveMult
@@ -1510,9 +1672,6 @@ func (s *Sim) performShot(p *Player) {
 	case protocol.ShotTrivela:
 		speed = (cfgShot.MinShotSpeed + (cfgShot.MaxShotSpeed-cfgShot.MinShotSpeed)*t) * powerMult
 		b.VY = 3.0 + 3.8*t
-		if isOvercharged {
-			b.VY += 2.8
-		}
 		b.SpinDip = 7.5
 		if !clearing {
 			spinMag := cfgShot.TrivelaSpin * (0.55 + 0.9*t) * curveMult
@@ -1544,11 +1703,10 @@ func (s *Sim) performShot(p *Player) {
 		vy := cfgShot.ChipArcVel * (0.72 + 0.32*t)
 		if quality == protocol.QualityGreen {
 			vy *= 1.04
+		} else if isYellow {
+			vy *= 0.84
 		}
-		if isOvercharged {
-			vy += 2.2
-		}
-		if !clearing && !isOvercharged && dist < 14.0 {
+		if !clearing && dist < 14.0 {
 			vy *= clampFloat(0.68+0.32*(dist/14.0), 0.72, 1.0)
 		}
 		gRise := math.Max(1.0, cfgShot.BallGravity-2.5)
@@ -1558,9 +1716,6 @@ func (s *Sim) performShot(p *Player) {
 		targetArrivalY := 2.3
 		if quality == protocol.QualityGreen {
 			targetArrivalY = 2.0
-		}
-		if isOvercharged {
-			targetArrivalY = s.Cfg.Pitch.GoalHeight + 0.35
 		}
 		speed = baseChipSpeed
 		if !clearing && yPeak > targetArrivalY {
@@ -1581,9 +1736,6 @@ func (s *Sim) performShot(p *Player) {
 		shotType = protocol.ShotPower
 		speed = (cfgShot.MinShotSpeed + (cfgShot.MaxShotSpeed*1.12-cfgShot.MinShotSpeed)*t) * powerMult
 		b.VY = 1.8 + 3.2*t
-		if isOvercharged {
-			b.VY += 3.5
-		}
 		b.SpinY = 0
 		b.SpinDip = 3.5
 	}
@@ -3001,6 +3153,37 @@ func curlerBendDirZ(targetZ, playerZ float64) float64 {
 		return -1.0
 	}
 	return 1.0
+}
+
+// yellowAimScatter computes a deterministic lateral target offset in
+// [-maxScatter, +maxScatter] for yellow-timed shots, biasing corner attempts
+// from distance away from the exact corner so they drift inward or wide.
+func yellowAimScatter(tick uint64, playerID string, charge, aimZ, dist, maxScatter float64) float64 {
+	if maxScatter <= 0 {
+		return 0
+	}
+	seed := tick*0x9e3779b97f4a7c15 ^ math.Float64bits(charge) ^ (math.Float64bits(aimZ) * 0xbf58476d1ce4e5b9)
+	for i := 0; i < len(playerID); i++ {
+		seed = (seed ^ uint64(playerID[i])) * 0x94d049bb133111eb
+	}
+	seed ^= seed >> 30
+	seed *= 0xbf58476d1ce4e5b9
+	seed ^= seed >> 27
+	seed *= 0x94d049bb133111eb
+	seed ^= seed >> 31
+
+	sign := 1.0
+	if seed&1 == 1 {
+		sign = -1.0
+	}
+	frac := float64((seed>>8)&0xffff) / 65535.0
+	minMag := 0.35
+	if dist > 10.0 && math.Abs(aimZ) > 0.35 {
+		minMag = 0.45
+	}
+	mag := minMag + (1.0-minMag)*frac
+	distScale := clampFloat(dist/12.0, 0.45, 1.0)
+	return sign * mag * maxScatter * distScale
 }
 
 func sanitizeFloat(v float64) float64 {

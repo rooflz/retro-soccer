@@ -18,6 +18,7 @@ const (
 	AwardOwnGoalLegend   = "Own-Goal Legend"
 	AwardCardioKing      = "Cardio King"
 	AwardCertifiedYapper = "Certified Yapper"
+	AwardSundayLeague    = "Sunday League Legend"
 )
 
 // PlayerStats tracks per-match comedy and performance counters for post-match awards.
@@ -33,6 +34,7 @@ type PlayerStats struct {
 	BowlingStrikes   int
 	TurboTicks       int
 	Taunts           int
+	ShotBlunders     int
 }
 
 // AwardCandidate binds a player's identity to their match statistics.
@@ -60,6 +62,21 @@ var nonMVPAwards = []awardSpec{
 		},
 		statLine: func(s PlayerStats) string {
 			return pluralize(s.OwnGoals, "own goal", "own goals")
+		},
+	},
+	{
+		title: AwardSundayLeague,
+		score: func(s PlayerStats) float64 {
+			if s.ShotBlunders <= 0 {
+				return 0
+			}
+			if s.ShotBlunders >= 2 {
+				return 6.2 * float64(s.ShotBlunders)
+			}
+			return 3.5 * float64(s.ShotBlunders)
+		},
+		statLine: func(s PlayerStats) string {
+			return pluralize(s.ShotBlunders, "shot blunder", "shot blunders")
 		},
 	},
 	{
@@ -228,6 +245,12 @@ var fallbackOrder = []struct {
 		title: AwardOwnGoalLegend,
 		statLine: func(s PlayerStats) string {
 			return pluralize(s.OwnGoals, "own goal", "own goals")
+		},
+	},
+	{
+		title: AwardSundayLeague,
+		statLine: func(s PlayerStats) string {
+			return pluralize(s.ShotBlunders, "shot blunder", "shot blunders")
 		},
 	},
 }

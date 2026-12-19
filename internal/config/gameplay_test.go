@@ -22,11 +22,15 @@ func TestLoadRepoGameplayJSONMatchesDefault(t *testing.T) {
 	}
 	if cfg.DribbleAndShot.ShotChargeTimeSec != 0.72 ||
 		cfg.DribbleAndShot.MaxShotSpeed != 40.0 ||
+		cfg.DribbleAndShot.AwfulEarlyEnd != 0.24 ||
 		cfg.DribbleAndShot.GreenZoneStart != 0.64 ||
 		cfg.DribbleAndShot.GreenZoneEnd != 0.88 ||
 		cfg.DribbleAndShot.GreenPowerBonus != 1.28 ||
 		cfg.DribbleAndShot.GreenCurveBonus != 1.65 ||
-		cfg.DribbleAndShot.OverchargeThreshold != 0.93 ||
+		cfg.DribbleAndShot.OverchargeThreshold != 0.94 ||
+		cfg.DribbleAndShot.YellowPowerMult != 0.82 ||
+		cfg.DribbleAndShot.YellowCurveMult != 0.62 ||
+		cfg.DribbleAndShot.YellowScatterMeters != 1.25 ||
 		cfg.DribbleAndShot.CurlerSpin != 22.0 ||
 		cfg.DribbleAndShot.TrivelaSpin != 27.0 ||
 		cfg.DribbleAndShot.ChipArcVel != 14.2 ||
@@ -91,9 +95,13 @@ func TestLoadMergesDefaultsAndClampsUnsafeValues(t *testing.T) {
 			"ballRadius": -0.3,
 			"minShotSpeed": 30,
 			"maxShotSpeed": 10,
+			"awfulEarlyEnd": 0.95,
 			"greenZoneStart": 0.75,
 			"greenZoneEnd": 0.40,
 			"overchargeThreshold": 0.50,
+			"yellowPowerMult": -1.0,
+			"yellowCurveMult": 5.0,
+			"yellowScatterMeters": 10.0,
 			"chipSpeedMult": 3.0,
 			"curlerSpin": -5.0,
 			"goalAimSweepSpeed": 0
@@ -173,11 +181,19 @@ func TestLoadMergesDefaultsAndClampsUnsafeValues(t *testing.T) {
 	if cfg.Goalie.Radius <= 0 || cfg.Goalie.MoveSpeed <= 0 {
 		t.Errorf("Goalie radius/moveSpeed must be > 0, got %v / %v", cfg.Goalie.Radius, cfg.Goalie.MoveSpeed)
 	}
+	if cfg.DribbleAndShot.AwfulEarlyEnd <= 0 || cfg.DribbleAndShot.AwfulEarlyEnd > cfg.DribbleAndShot.GreenZoneStart {
+		t.Errorf("AwfulEarlyEnd (%v) out of (0, GreenZoneStart=%v]", cfg.DribbleAndShot.AwfulEarlyEnd, cfg.DribbleAndShot.GreenZoneStart)
+	}
 	if cfg.DribbleAndShot.GreenZoneEnd < cfg.DribbleAndShot.GreenZoneStart {
 		t.Errorf("GreenZoneEnd (%v) < GreenZoneStart (%v)", cfg.DribbleAndShot.GreenZoneEnd, cfg.DribbleAndShot.GreenZoneStart)
 	}
 	if cfg.DribbleAndShot.OverchargeThreshold < cfg.DribbleAndShot.GreenZoneEnd {
 		t.Errorf("OverchargeThreshold (%v) < GreenZoneEnd (%v)", cfg.DribbleAndShot.OverchargeThreshold, cfg.DribbleAndShot.GreenZoneEnd)
+	}
+	if cfg.DribbleAndShot.YellowPowerMult <= 0 || cfg.DribbleAndShot.YellowPowerMult > 1.2 ||
+		cfg.DribbleAndShot.YellowCurveMult < 0 || cfg.DribbleAndShot.YellowCurveMult > 1.2 ||
+		cfg.DribbleAndShot.YellowScatterMeters < 0 || cfg.DribbleAndShot.YellowScatterMeters > 5.0 {
+		t.Errorf("unsafe yellow timing values survived clamping: %+v", cfg.DribbleAndShot)
 	}
 	if cfg.DribbleAndShot.ChipSpeedMult > 1.5 || cfg.DribbleAndShot.CurlerSpin < 0 || cfg.DribbleAndShot.GoalAimSweepSpeed <= 0 {
 		t.Errorf("unsafe dribbleAndShot values survived clamping: %+v", cfg.DribbleAndShot)

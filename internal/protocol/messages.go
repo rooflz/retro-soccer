@@ -70,9 +70,18 @@ const (
 
 // Shot timing quality identifiers.
 const (
-	QualityEarly = "early"
-	QualityGreen = "green"
-	QualityLate  = "late"
+	QualityAwfulEarly = "awful_early"
+	QualityEarly      = "early"
+	QualityGreen      = "green"
+	QualityLateYellow = "late_yellow"
+	QualityLate       = "late"
+)
+
+// Shot blunder type identifiers.
+const (
+	BlunderWhiff   = "whiff"
+	BlunderShank   = "shank"
+	BlunderTrickle = "trickle"
 )
 
 // Discrete gameplay event kinds.
@@ -101,6 +110,7 @@ const (
 	EventSlideTackle   = "slide_tackle"
 	EventClutchBlock   = "clutch_block"
 	EventIntercept     = "intercept"
+	EventShotBlunder   = "shot_blunder"
 )
 
 var validHats = []string{
@@ -337,9 +347,10 @@ type EventMsg struct {
 	Awards     []Award  `json:"awards,omitempty"`
 	Countdown  int      `json:"countdown,omitempty"`
 	Score      *[2]int  `json:"score,omitempty"`
-	ShotType   string   `json:"shotType,omitempty"`
-	Quality    string   `json:"quality,omitempty"`
-	IsBanger   bool     `json:"isBanger,omitempty"`
+	ShotType    string   `json:"shotType,omitempty"`
+	Quality     string   `json:"quality,omitempty"`
+	BlunderType string   `json:"blunderType,omitempty"`
+	IsBanger    bool     `json:"isBanger,omitempty"`
 	BangerTag  string   `json:"bangerTag,omitempty"`
 	ShotDist   float64  `json:"shotDist,omitempty"`
 }

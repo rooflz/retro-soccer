@@ -63,11 +63,15 @@ type DribbleAndShotConfig struct {
 	MinShotSpeed        float64 `json:"minShotSpeed"`
 	MaxShotSpeed        float64 `json:"maxShotSpeed"`
 	ShotChargeTimeSec   float64 `json:"shotChargeTimeSec"`
+	AwfulEarlyEnd       float64 `json:"awfulEarlyEnd"`
 	GreenZoneStart      float64 `json:"greenZoneStart"`
 	GreenZoneEnd        float64 `json:"greenZoneEnd"`
 	GreenPowerBonus     float64 `json:"greenPowerBonus"`
 	GreenCurveBonus     float64 `json:"greenCurveBonus"`
 	OverchargeThreshold float64 `json:"overchargeThreshold"`
+	YellowPowerMult     float64 `json:"yellowPowerMult"`
+	YellowCurveMult     float64 `json:"yellowCurveMult"`
+	YellowScatterMeters float64 `json:"yellowScatterMeters"`
 	CurlerSpin          float64 `json:"curlerSpin"`
 	TrivelaSpin         float64 `json:"trivelaSpin"`
 	ChipArcVel          float64 `json:"chipArcVel"`
@@ -228,11 +232,15 @@ func Default() GameplayConfig {
 			MinShotSpeed:        22.0,
 			MaxShotSpeed:        40.0,
 			ShotChargeTimeSec:   0.72,
+			AwfulEarlyEnd:       0.24,
 			GreenZoneStart:      0.64,
 			GreenZoneEnd:        0.88,
 			GreenPowerBonus:     1.28,
 			GreenCurveBonus:     1.65,
-			OverchargeThreshold: 0.93,
+			OverchargeThreshold: 0.94,
+			YellowPowerMult:     0.82,
+			YellowCurveMult:     0.62,
+			YellowScatterMeters: 1.25,
 			CurlerSpin:          22.0,
 			TrivelaSpin:         27.0,
 			ChipArcVel:          14.2,
@@ -428,6 +436,12 @@ func (c *GameplayConfig) ValidateAndClamp() {
 	if isInvalidFloat(c.DribbleAndShot.GreenZoneStart) || c.DribbleAndShot.GreenZoneStart <= 0 || c.DribbleAndShot.GreenZoneStart >= 1.0 {
 		c.DribbleAndShot.GreenZoneStart = def.DribbleAndShot.GreenZoneStart
 	}
+	if isInvalidFloat(c.DribbleAndShot.AwfulEarlyEnd) || c.DribbleAndShot.AwfulEarlyEnd <= 0 || c.DribbleAndShot.AwfulEarlyEnd >= 1.0 {
+		c.DribbleAndShot.AwfulEarlyEnd = def.DribbleAndShot.AwfulEarlyEnd
+	}
+	if c.DribbleAndShot.AwfulEarlyEnd > c.DribbleAndShot.GreenZoneStart {
+		c.DribbleAndShot.AwfulEarlyEnd = c.DribbleAndShot.GreenZoneStart
+	}
 	if isInvalidFloat(c.DribbleAndShot.GreenZoneEnd) || c.DribbleAndShot.GreenZoneEnd <= 0 || c.DribbleAndShot.GreenZoneEnd > 1.0 {
 		c.DribbleAndShot.GreenZoneEnd = def.DribbleAndShot.GreenZoneEnd
 	}
@@ -441,6 +455,21 @@ func (c *GameplayConfig) ValidateAndClamp() {
 	}
 	if c.DribbleAndShot.OverchargeThreshold < c.DribbleAndShot.GreenZoneEnd {
 		c.DribbleAndShot.OverchargeThreshold = c.DribbleAndShot.GreenZoneEnd
+	}
+	if isInvalidFloat(c.DribbleAndShot.YellowPowerMult) || c.DribbleAndShot.YellowPowerMult <= 0 {
+		c.DribbleAndShot.YellowPowerMult = def.DribbleAndShot.YellowPowerMult
+	} else if c.DribbleAndShot.YellowPowerMult > 1.2 {
+		c.DribbleAndShot.YellowPowerMult = 1.2
+	}
+	if isInvalidFloat(c.DribbleAndShot.YellowCurveMult) || c.DribbleAndShot.YellowCurveMult < 0 {
+		c.DribbleAndShot.YellowCurveMult = def.DribbleAndShot.YellowCurveMult
+	} else if c.DribbleAndShot.YellowCurveMult > 1.2 {
+		c.DribbleAndShot.YellowCurveMult = 1.2
+	}
+	if isInvalidFloat(c.DribbleAndShot.YellowScatterMeters) || c.DribbleAndShot.YellowScatterMeters < 0 {
+		c.DribbleAndShot.YellowScatterMeters = def.DribbleAndShot.YellowScatterMeters
+	} else if c.DribbleAndShot.YellowScatterMeters > 5.0 {
+		c.DribbleAndShot.YellowScatterMeters = 5.0
 	}
 	c.DribbleAndShot.CurlerSpin = clampNonNeg(c.DribbleAndShot.CurlerSpin, def.DribbleAndShot.CurlerSpin)
 	c.DribbleAndShot.TrivelaSpin = clampNonNeg(c.DribbleAndShot.TrivelaSpin, def.DribbleAndShot.TrivelaSpin)

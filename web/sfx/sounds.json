@@ -154,6 +154,21 @@
       "file": "intercept.mp3",
       "volume": 0.85,
       "synth": { "type": "intercept", "freq": 360, "endFreq": 1320, "duration": 0.18, "gain": 0.48 }
+    },
+    "blunder_whiff": {
+      "file": "blunder_whiff.mp3",
+      "volume": 0.9,
+      "synth": { "type": "blunder_whiff", "freq": 780, "endFreq": 145, "duration": 0.56, "gain": 0.62 }
+    },
+    "blunder_shank": {
+      "file": "blunder_shank.mp3",
+      "volume": 0.9,
+      "synth": { "type": "blunder_shank", "freq": 280, "endFreq": 520, "duration": 0.66, "gain": 0.6 }
+    },
+    "blunder_trickle": {
+      "file": "blunder_trickle.mp3",
+      "volume": 0.85,
+      "synth": { "type": "blunder_trickle", "freq": 240, "endFreq": 95, "duration": 0.34, "gain": 0.52 }
     }
   }
 }

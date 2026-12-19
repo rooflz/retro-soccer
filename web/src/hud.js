@@ -36,9 +36,10 @@ export const MUTATORS = [
 const HAT_MAP = new Map(HATS.map((h) => [h.id, h]));
 const MUTATOR_MAP = new Map(MUTATORS.map((m) => [m.id, m]));
 const DEFAULT_SHOT_CHARGE_SEC = 0.72;
+const DEFAULT_AWFUL_EARLY_END = 0.24;
 const DEFAULT_GREEN_START = 0.64;
 const DEFAULT_GREEN_END = 0.88;
-const DEFAULT_OVERCHARGE = 0.93;
+const DEFAULT_OVERCHARGE = 0.94;
 const SHOT_TYPE_LABELS = {
   power: 'POWER',
   curler: 'CURLER',
@@ -130,7 +131,10 @@ export class HudController {
       chargeTypeBadge: document.getElementById('charge-type-badge'),
       chargeLabel: document.getElementById('charge-label'),
       chargePct: document.getElementById('charge-pct'),
+      chargeAwfulEarlyBand: document.getElementById('charge-awful-early-band'),
+      chargeYellowEarlyBand: document.getElementById('charge-yellow-early-band'),
       chargeGreenBand: document.getElementById('charge-green-band'),
+      chargeYellowLateBand: document.getElementById('charge-yellow-late-band'),
       chargeLateBand: document.getElementById('charge-late-band'),
       chargeFill: document.getElementById('charge-fill'),
       chargeNeedle: document.getElementById('charge-needle'),
@@ -669,8 +673,14 @@ export class HudController {
     }
   }
 
-  notifyShotFeedback(quality, shotType = 'power', label = '') {
+  notifyShotFeedback(quality, shotTypeOrLabel = '', maybeLabel = '') {
+    const isShotType = Boolean(SHOT_TYPE_LABELS[shotTypeOrLabel]);
+    const shotType = isShotType ? shotTypeOrLabel : 'power';
+    const label = maybeLabel || (isShotType ? '' : shotTypeOrLabel);
     const now = performance.now();
+    const greenActive = this._shotFlash.quality === 'green' && now < this._shotFlash.untilMs;
+    const blunderActive = (this._shotFlash.quality === 'blunder' || this._shotFlash.quality === 'late') && now < this._shotFlash.untilMs;
+
     if (quality === 'green') {
       this._shotFlash = {
         untilMs: now + 680,
@@ -678,12 +688,19 @@ export class HudController {
         shotType,
         label: label || 'GREEN!',
       };
-    } else if (quality === 'late' && !(this._shotFlash.quality === 'green' && now < this._shotFlash.untilMs)) {
+    } else if ((quality === 'blunder' || quality === 'late') && !greenActive) {
       this._shotFlash = {
-        untilMs: now + 560,
-        quality: 'late',
+        untilMs: now + 680,
+        quality: 'blunder',
         shotType,
-        label: label || 'LATE!',
+        label: label || (quality === 'late' ? 'LATE!' : 'WHIFF!'),
+      };
+    } else if (quality === 'yellow' && !greenActive && !blunderActive) {
+      this._shotFlash = {
+        untilMs: now + 520,
+        quality: 'yellow',
+        shotType,
+        label: label || 'EARLY',
       };
     }
   }
@@ -731,18 +748,31 @@ export class HudController {
     this.el.superLabel.textContent = isMegaReady ? 'MEGA READY!' : 'SUPER';
     this.el.superValue.textContent = `${Math.round(superVal)}%`;
 
-    // Shot charge bar with NBA 2K green sweet spot & red overcharge band
+    // Shot charge bar with 4-zone NBA 2K timing bands (Red / Yellow / Green / Yellow / Red)
     const ds = roomConfig?.dribbleAndShot;
     const maxChargeSec = Number.isFinite(ds?.shotChargeTimeSec) && ds.shotChargeTimeSec > 0.1
       ? ds.shotChargeTimeSec
       : DEFAULT_SHOT_CHARGE_SEC;
+    const awfulEarlyEnd = Number.isFinite(ds?.awfulEarlyEnd) ? ds.awfulEarlyEnd : DEFAULT_AWFUL_EARLY_END;
     const greenStart = Number.isFinite(ds?.greenZoneStart) ? ds.greenZoneStart : DEFAULT_GREEN_START;
     const greenEnd = Number.isFinite(ds?.greenZoneEnd) ? ds.greenZoneEnd : DEFAULT_GREEN_END;
     const overcharge = Number.isFinite(ds?.overchargeThreshold) ? ds.overchargeThreshold : DEFAULT_OVERCHARGE;
 
+    if (this.el.chargeAwfulEarlyBand) {
+      this.el.chargeAwfulEarlyBand.style.left = '0%';
+      this.el.chargeAwfulEarlyBand.style.width = `${Math.max(2, awfulEarlyEnd * 100).toFixed(1)}%`;
+    }
+    if (this.el.chargeYellowEarlyBand) {
+      this.el.chargeYellowEarlyBand.style.left = `${(awfulEarlyEnd * 100).toFixed(1)}%`;
+      this.el.chargeYellowEarlyBand.style.width = `${Math.max(0, (greenStart - awfulEarlyEnd) * 100).toFixed(1)}%`;
+    }
     if (this.el.chargeGreenBand) {
       this.el.chargeGreenBand.style.left = `${(greenStart * 100).toFixed(1)}%`;
       this.el.chargeGreenBand.style.width = `${Math.max(2, (greenEnd - greenStart) * 100).toFixed(1)}%`;
+    }
+    if (this.el.chargeYellowLateBand) {
+      this.el.chargeYellowLateBand.style.left = `${(greenEnd * 100).toFixed(1)}%`;
+      this.el.chargeYellowLateBand.style.width = `${Math.max(0, (overcharge - greenEnd) * 100).toFixed(1)}%`;
     }
     if (this.el.chargeLateBand) {
       this.el.chargeLateBand.style.left = `${(overcharge * 100).toFixed(1)}%`;
@@ -759,27 +789,43 @@ export class HudController {
     if (isFlashing) {
       const f = this._shotFlash;
       const isGreen = f.quality === 'green';
-      this.el.chargeWrap.className = `charge-wrap ${isGreen ? 'flash-green' : 'flash-late'}`;
+      const isYellow = f.quality === 'yellow';
+      const cls = isGreen ? 'flash-green' : (isYellow ? 'flash-yellow' : 'flash-blunder');
+      this.el.chargeWrap.className = `charge-wrap ${cls}`;
       this.el.chargeFill.style.width = '100%';
-      this.el.chargeNeedle.style.left = isGreen ? `${(((greenStart + greenEnd) * 0.5) * 100).toFixed(1)}%` : '98%';
-      this.el.chargePct.textContent = isGreen ? '✓' : '!';
+      this.el.chargeNeedle.style.left = isGreen
+        ? `${(((greenStart + greenEnd) * 0.5) * 100).toFixed(1)}%`
+        : isYellow
+          ? `${(((f.label === 'SLIGHT LATE' ? (greenEnd + overcharge) : (awfulEarlyEnd + greenStart)) * 0.5) * 100).toFixed(1)}%`
+          : '98%';
+      this.el.chargePct.textContent = isGreen ? '✓' : (isYellow ? '~' : '✕');
       if (this.el.chargeTypeBadge) {
-        this.el.chargeTypeBadge.className = `shot-badge ${isGreen ? 'type-green' : 'type-late'}`;
-        this.el.chargeTypeBadge.textContent = isGreen ? 'GREEN!' : 'LATE!';
+        const badgeType = isGreen ? 'type-green' : (isYellow ? 'type-yellow' : 'type-blunder');
+        const badgeText = isGreen ? 'GREEN!' : (isYellow ? (f.label || 'EARLY') : (f.label || 'WHIFF!'));
+        this.el.chargeTypeBadge.className = `shot-badge ${badgeType}`;
+        this.el.chargeTypeBadge.textContent = badgeText;
       }
-      this.el.chargeLabel.textContent = f.label || (isGreen ? 'PERFECT RELEASE!' : 'OVERCHARGED!');
+      this.el.chargeLabel.textContent = isGreen
+        ? (f.label || 'PERFECT RELEASE!')
+        : isYellow
+          ? (f.label === 'SLIGHT LATE' ? 'SO CLOSE — SLIGHT LATE' : 'ALMOST GREEN!')
+          : (f.label || 'COMEDY BLUNDER!');
       return;
     }
 
     if (isCharging) {
       const shotType = SHOT_TYPE_LABELS[inputShotType] ? inputShotType : (SHOT_TYPE_LABELS[localPlayer.shotType] ? localPlayer.shotType : 'power');
       const ratio = Math.max(0, Math.min(1, chargeSec / maxChargeSec));
+      const inAwfulEarly = ratio < awfulEarlyEnd;
       const inGreen = ratio >= greenStart && ratio <= greenEnd;
       const isLate = ratio >= overcharge;
+      const inYellow = !inAwfulEarly && !inGreen && !isLate;
       const isMegaActive = isMegaReady && shotType === 'power';
       const pct = Math.round(ratio * 100);
 
       this.el.chargeWrap.className = `charge-wrap type-${shotType}`
+        + (inAwfulEarly ? ' in-danger' : '')
+        + (inYellow ? ' in-yellow' : '')
         + (inGreen ? ' in-green' : '')
         + (isLate ? ' flash-late' : '')
         + (isMegaActive && inGreen ? ' mega' : '');
@@ -794,17 +840,21 @@ export class HudController {
       }
 
       if (isLate) {
-        this.el.chargeLabel.textContent = 'TOO LATE!';
+        this.el.chargeLabel.textContent = 'TOO LATE — DANGER!';
+      } else if (inAwfulEarly) {
+        this.el.chargeLabel.textContent = 'HOLD! TOO EARLY!';
       } else if (inGreen && isMegaActive) {
         this.el.chargeLabel.textContent = '🔥 RELEASE MEGA!';
       } else if (inGreen) {
         this.el.chargeLabel.textContent = 'RELEASE GREEN!';
+      } else if (ratio > greenEnd) {
+        this.el.chargeLabel.textContent = 'SLIGHT LATE · RELEASE!';
       } else if (inputAimZ < -0.25) {
         this.el.chargeLabel.textContent = '▲ TOP CORNER';
       } else if (inputAimZ > 0.25) {
         this.el.chargeLabel.textContent = '▼ LOW CORNER';
       } else {
-        this.el.chargeLabel.textContent = 'W/S AIM · GREEN';
+        this.el.chargeLabel.textContent = 'PUSH INTO GREEN!';
       }
     }
   }

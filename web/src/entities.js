@@ -241,24 +241,201 @@ function buildSoccerBallGeometry() {
   return geom;
 }
 
-function buildPlayerHeadGeometry() {
-  // Merged head + dark visor band + bright arcade eye dots (facing +Z).
+function shadeHex(hex, factor) {
+  const c = new THREE.Color(hex);
+  if (factor >= 1) {
+    c.lerp(new THREE.Color('#ffffff'), Math.min(1, factor - 1));
+  } else {
+    c.multiplyScalar(Math.max(0, factor));
+  }
+  return `#${c.getHexString()}`;
+}
+
+function buildPlayerTorsoGeometry(teamHex) {
+  // Pivoted at waist (y = 0 inside spinePivot at world y = 0.78); neck meets headGroup at y = 0.68.
+  const darkTrim = shadeHex(teamHex, 0.7);
+  const brightAccent = '#f8fafc';
+  const shortsHex = '#182032';
+  const skinHex = '#f5c29b';
   return mergeColoredParts([
-    makePart(new THREE.SphereGeometry(0.39, 9, 7), '#f7c8a0', 0, 0, 0),
-    makePart(new THREE.BoxGeometry(0.56, 0.16, 0.22), '#172030', 0, 0.05, 0.28),
-    makePart(new THREE.BoxGeometry(0.11, 0.09, 0.06), '#f8fafc', -0.14, 0.05, 0.39),
-    makePart(new THREE.BoxGeometry(0.11, 0.09, 0.06), '#f8fafc', 0.14, 0.05, 0.39),
-    makePart(new THREE.BoxGeometry(0.58, 0.08, 0.56), '#222b3d', 0, 0.26, -0.02), // sporty headband/hairline
+    // Pelvis / athletic shorts waist block
+    makePart(new THREE.BoxGeometry(0.56, 0.19, 0.34), shortsHex, 0, -0.02, 0),
+    makePart(new THREE.BoxGeometry(0.58, 0.055, 0.36), brightAccent, 0, 0.075, 0),
+    // Tapered athletic core & waist
+    makePart(new THREE.CylinderGeometry(0.265, 0.235, 0.2, 8), teamHex, 0, 0.18, 0, 0, 0, 0, 1.08, 1, 0.78),
+    // Broad V-tapered upper chest
+    makePart(new THREE.CylinderGeometry(0.355, 0.265, 0.34, 8), teamHex, 0, 0.37, 0, 0, 0, 0, 1.08, 1, 0.76),
+    // Crisp contrasting chest jam band + darker bottom trim + back jersey patch
+    makePart(new THREE.BoxGeometry(0.68, 0.09, 0.44), brightAccent, 0, 0.365, 0.005),
+    makePart(new THREE.BoxGeometry(0.69, 0.036, 0.45), darkTrim, 0, 0.3, 0.005),
+    makePart(new THREE.BoxGeometry(0.2, 0.22, 0.04), brightAccent, 0, 0.37, -0.225),
+    // Rounded jersey shoulder sleeve caps so shoulder-pivoted arms never leave seams
+    makePart(new THREE.SphereGeometry(0.142, 7, 5), teamHex, -0.345, 0.46, 0, 0, 0, 0, 1.05, 0.94, 0.92),
+    makePart(new THREE.SphereGeometry(0.142, 7, 5), teamHex, 0.345, 0.46, 0, 0, 0, 0, 1.05, 0.94, 0.92),
+    // Contrasting white V-neck collar + rim
+    makePart(new THREE.CylinderGeometry(0.145, 0.175, 0.06, 8), brightAccent, 0, 0.535, 0.01, 0, 0, 0, 1.08, 1, 0.88),
+    makePart(new THREE.BoxGeometry(0.11, 0.13, 0.07), brightAccent, 0, 0.485, 0.215, 0.16, 0, Math.PI * 0.25),
+    // Skin neck connecting cleanly into headGroup
+    makePart(new THREE.CylinderGeometry(0.102, 0.12, 0.15, 7), skinHex, 0, 0.605, 0.01),
+  ]);
+}
+
+function buildPlayerArmGeometry(teamHex) {
+  // Pivoted at shoulder top (y = 0) going downward: sleeve + cuff + bicep + bent forearm + fist!
+  const skinHex = '#f5c29b';
+  const brightAccent = '#f8fafc';
+  return mergeColoredParts([
+    // Short jersey sleeve + white cuff
+    makePart(new THREE.CylinderGeometry(0.104, 0.092, 0.2, 7), teamHex, 0, -0.09, 0),
+    makePart(new THREE.CylinderGeometry(0.098, 0.094, 0.04, 7), brightAccent, 0, -0.19, 0),
+    // Bare athletic upper arm & elbow joint
+    makePart(new THREE.CylinderGeometry(0.08, 0.07, 0.15, 7), skinHex, 0, -0.265, 0),
+    makePart(new THREE.SphereGeometry(0.072, 6, 5), skinHex, 0, -0.335, 0.005),
+    // Bent athletic forearm angled forward (+Z) like a sprinter
+    makePart(new THREE.CylinderGeometry(0.068, 0.056, 0.23, 7), skinHex, 0, -0.425, 0.06, -0.5, 0, 0),
+    // Sporty team wristband
+    makePart(new THREE.CylinderGeometry(0.064, 0.062, 0.045, 7), teamHex, 0, -0.485, 0.095, -0.5, 0, 0),
+    // Stylized low-poly hand/fist
+    makePart(new THREE.SphereGeometry(0.076, 6, 5), skinHex, 0, -0.535, 0.125, -0.35, 0, 0, 0.85, 0.92, 1.12),
+  ]);
+}
+
+function buildPlayerLegGeometry(teamHex) {
+  // Pivoted at hip top (y = 0) reaching exact cleat sole at y = -0.78!
+  const shortsHex = '#182032';
+  const skinHex = '#f5c29b';
+  const brightAccent = '#f8fafc';
+  const soleHex = '#111827';
+  const cleatStripe = '#ffe600';
+  return mergeColoredParts([
+    // Shorts thigh cuff + subtle team bottom trim
+    makePart(new THREE.CylinderGeometry(0.132, 0.122, 0.2, 7), shortsHex, 0, -0.1, 0),
+    makePart(new THREE.CylinderGeometry(0.126, 0.124, 0.036, 7), teamHex, 0, -0.185, 0),
+    // Bare athletic thigh + sculpted knee bump
+    makePart(new THREE.CylinderGeometry(0.1, 0.088, 0.22, 7), skinHex, 0, -0.3, 0),
+    makePart(new THREE.SphereGeometry(0.086, 6, 5), skinHex, 0, -0.405, 0.018),
+    // Tall team-accented striped soccer sock
+    makePart(new THREE.CylinderGeometry(0.094, 0.072, 0.255, 7), teamHex, 0, -0.535, -0.008),
+    makePart(new THREE.CylinderGeometry(0.096, 0.093, 0.036, 7), brightAccent, 0, -0.445, -0.008),
+    makePart(new THREE.CylinderGeometry(0.09, 0.086, 0.03, 7), brightAccent, 0, -0.505, -0.008),
+    // Angled low-poly soccer cleat (sole bottom sits flush at y = -0.78)
+    makePart(new THREE.BoxGeometry(0.156, 0.115, 0.29), brightAccent, 0, -0.692, 0.055),
+    makePart(new THREE.BoxGeometry(0.146, 0.082, 0.145), teamHex, 0, -0.708, 0.185, 0.08, 0, 0),
+    makePart(new THREE.BoxGeometry(0.096, 0.038, 0.155), cleatStripe, 0, -0.635, 0.095, 0.26, 0, 0),
+    makePart(new THREE.BoxGeometry(0.164, 0.045, 0.34), soleHex, 0, -0.7575, 0.072),
+  ]);
+}
+
+function buildGoalieTorsoGeometry(teamHex) {
+  // Padded keeper jersey inside spinePivot at y = 0.82 (headGroup at y = 0.74).
+  const padHex = '#111827';
+  const hiHex = '#ffe600';
+  const skinHex = '#f5c29b';
+  return mergeColoredParts([
+    // Keeper pants waist / hips
+    makePart(new THREE.BoxGeometry(0.68, 0.22, 0.44), padHex, 0, -0.02, 0),
+    makePart(new THREE.BoxGeometry(0.7, 0.06, 0.46), hiHex, 0, 0.095, 0),
+    // Broad padded keeper torso
+    makePart(new THREE.CylinderGeometry(0.34, 0.29, 0.22, 8), teamHex, 0, 0.2, 0, 0, 0, 0, 1.16, 1, 0.84),
+    makePart(new THREE.CylinderGeometry(0.45, 0.34, 0.39, 8), teamHex, 0, 0.42, 0, 0, 0, 0, 1.16, 1, 0.8),
+    // Bold chest shield / chevron stripe
+    makePart(new THREE.BoxGeometry(0.64, 0.2, 0.5), padHex, 0, 0.42, 0.02),
+    makePart(new THREE.BoxGeometry(0.66, 0.075, 0.52), hiHex, 0, 0.44, 0.025),
+    // Chunky shoulder armor pads
+    makePart(new THREE.SphereGeometry(0.185, 7, 5), padHex, -0.45, 0.52, 0, 0, 0, 0, 1.08, 0.94, 0.95),
+    makePart(new THREE.SphereGeometry(0.185, 7, 5), padHex, 0.45, 0.52, 0, 0, 0, 0, 1.08, 0.94, 0.95),
+    // Collar + neck
+    makePart(new THREE.CylinderGeometry(0.18, 0.21, 0.07, 8), '#f8fafc', 0, 0.61, 0.01),
+    makePart(new THREE.CylinderGeometry(0.12, 0.135, 0.12, 7), skinHex, 0, 0.675, 0.01),
+  ]);
+}
+
+function buildGoalieArmGeometry(teamHex) {
+  // Pivoted at keeper shoulder (y = 0) going downward, ending in chunky neon/white goalie gloves!
+  const gloveWhite = '#f8fafc';
+  const gloveNeon = '#00ff66';
+  const padHex = '#111827';
+  return mergeColoredParts([
+    // Long padded keeper sleeve + forearm
+    makePart(new THREE.CylinderGeometry(0.125, 0.11, 0.28, 7), teamHex, 0, -0.12, 0),
+    makePart(new THREE.SphereGeometry(0.105, 6, 5), padHex, 0, -0.27, 0.01),
+    makePart(new THREE.CylinderGeometry(0.1, 0.088, 0.22, 7), teamHex, 0, -0.37, 0.06, -0.52, 0, 0),
+    // Thick Velcro glove wrist strap
+    makePart(new THREE.BoxGeometry(0.22, 0.1, 0.2), padHex, 0, -0.46, 0.12, -0.4, 0, 0),
+    // Chunky oversized goalkeeper glove (white palm facing +Z, neon backhand!)
+    makePart(new THREE.BoxGeometry(0.32, 0.34, 0.13), gloveNeon, 0, -0.57, 0.11, -0.3, 0, 0),
+    makePart(new THREE.BoxGeometry(0.3, 0.32, 0.12), gloveWhite, 0, -0.57, 0.21, -0.3, 0, 0),
+    // Stylized rounded top fingertip cuff
+    makePart(new THREE.BoxGeometry(0.31, 0.08, 0.2), gloveWhite, 0, -0.71, 0.15, -0.25, 0, 0),
+  ]);
+}
+
+function buildGoalieLegGeometry(teamHex) {
+  // Sturdy keeper pants + knee pad + striped sock + wide cleat (sole at y = -0.82).
+  const pantsHex = '#151c2c';
+  const hiHex = '#ffe600';
+  const soleHex = '#0f172a';
+  return mergeColoredParts([
+    makePart(new THREE.CylinderGeometry(0.16, 0.145, 0.38, 7), pantsHex, 0, -0.18, 0),
+    makePart(new THREE.SphereGeometry(0.125, 6, 5), '#334155', 0, -0.38, 0.035),
+    makePart(new THREE.CylinderGeometry(0.125, 0.095, 0.28, 7), teamHex, 0, -0.53, -0.01),
+    makePart(new THREE.CylinderGeometry(0.126, 0.118, 0.05, 7), hiHex, 0, -0.45, -0.01),
+    makePart(new THREE.BoxGeometry(0.2, 0.13, 0.34), '#f8fafc', 0, -0.72, 0.07),
+    makePart(new THREE.BoxGeometry(0.19, 0.09, 0.16), teamHex, 0, -0.735, 0.21),
+    makePart(new THREE.BoxGeometry(0.21, 0.05, 0.39), soleHex, 0, -0.795, 0.085),
+  ]);
+}
+
+function buildPlayerHeadGeometry() {
+  // Sculpted stylized low-poly soccer head + jaw/chin + nose + ears + sporty hair swoop + eyes & angled brows (+Z forward).
+  const skinHex = '#f5c29b';
+  const earHex = '#eab48d';
+  const hairDark = '#241a15';
+  const hairSwoop = '#3b291f';
+  return mergeColoredParts([
+    // Main sculpted cranium & tapered athletic jaw/chin
+    makePart(new THREE.SphereGeometry(0.32, 10, 8), skinHex, 0, 0.04, 0, 0, 0, 0, 0.95, 1.03, 1.02),
+    makePart(new THREE.BoxGeometry(0.34, 0.19, 0.26), skinHex, 0, -0.14, 0.07, 0.16, 0, 0),
+    // Nose bridge facing +Z
+    makePart(new THREE.ConeGeometry(0.056, 0.12, 4), '#e5a882', 0, -0.005, 0.335, Math.PI * 0.45, 0, 0),
+    // Left & right ears
+    makePart(new THREE.SphereGeometry(0.075, 6, 5), earHex, -0.3, 0.01, -0.02, 0, 0, 0, 0.52, 1.0, 0.78),
+    makePart(new THREE.SphereGeometry(0.075, 6, 5), earHex, 0.3, 0.01, -0.02, 0, 0, 0, 0.52, 1.0, 0.78),
+    // Sporty hair cap + tapered back + dynamic swept front quiff
+    makePart(new THREE.SphereGeometry(0.335, 9, 6), hairDark, 0, 0.175, -0.035, 0, 0, 0, 0.97, 0.74, 1.04),
+    makePart(new THREE.BoxGeometry(0.46, 0.24, 0.22), hairDark, 0, 0.055, -0.23),
+    makePart(new THREE.BoxGeometry(0.37, 0.13, 0.24), hairSwoop, 0.03, 0.295, 0.19, -0.3, 0, -0.18),
+    makePart(new THREE.BoxGeometry(0.18, 0.09, 0.14), hairSwoop, -0.12, 0.27, 0.23, -0.26, 0, 0.2),
+    // Expressive eyes (white sclera + dark pupils)
+    makePart(new THREE.BoxGeometry(0.11, 0.1, 0.04), '#f8fafc', -0.115, 0.05, 0.295),
+    makePart(new THREE.BoxGeometry(0.11, 0.1, 0.04), '#f8fafc', 0.115, 0.05, 0.295),
+    makePart(new THREE.BoxGeometry(0.062, 0.076, 0.046), '#0f172a', -0.11, 0.045, 0.312),
+    makePart(new THREE.BoxGeometry(0.062, 0.076, 0.046), '#0f172a', 0.11, 0.045, 0.312),
+    // Determined angled brows
+    makePart(new THREE.BoxGeometry(0.14, 0.04, 0.046), '#1d1511', -0.12, 0.138, 0.308, 0, 0, -0.22),
+    makePart(new THREE.BoxGeometry(0.14, 0.04, 0.046), '#1d1511', 0.12, 0.138, 0.308, 0, 0, 0.22),
+    // Determined grin/mouth
+    makePart(new THREE.BoxGeometry(0.13, 0.03, 0.036), '#b86852', 0, -0.105, 0.268),
   ]);
 }
 
 function buildGoalieHeadGeometry() {
-  // Chunky keeper helmet + glowing-contrast visor bars facing +Z.
+  // Expressive sculpted keeper helmet + crest ridge + visor + glowing eyes + chin guard (+Z forward).
   return mergeColoredParts([
-    makePart(new THREE.BoxGeometry(0.76, 0.68, 0.72), '#e2e8f0', 0, 0, 0),
-    makePart(new THREE.BoxGeometry(0.58, 0.2, 0.2), '#111827', 0, 0.06, 0.32),
-    makePart(new THREE.BoxGeometry(0.14, 0.09, 0.06), '#ffd60a', -0.16, 0.06, 0.42),
-    makePart(new THREE.BoxGeometry(0.14, 0.09, 0.06), '#ffd60a', 0.16, 0.06, 0.42),
+    makePart(new THREE.SphereGeometry(0.39, 9, 7), '#e2e8f0', 0, 0.04, -0.02, 0, 0, 0, 0.96, 0.98, 1.06),
+    // Bold helmet crest mohawk ridge
+    makePart(new THREE.BoxGeometry(0.14, 0.14, 0.62), '#00ff66', 0, 0.38, -0.04, -0.08, 0, 0),
+    // Side ear guards
+    makePart(new THREE.BoxGeometry(0.12, 0.28, 0.28), '#334155', -0.37, 0.02, -0.02),
+    makePart(new THREE.BoxGeometry(0.12, 0.28, 0.28), '#334155', 0.37, 0.02, -0.02),
+    // Dark recessed visor + glowing golden keeper eyes
+    makePart(new THREE.BoxGeometry(0.56, 0.2, 0.18), '#0f172a', 0, 0.07, 0.3),
+    makePart(new THREE.BoxGeometry(0.14, 0.09, 0.06), '#ffd60a', -0.15, 0.07, 0.385, 0, 0, -0.12),
+    makePart(new THREE.BoxGeometry(0.14, 0.09, 0.06), '#ffd60a', 0.15, 0.07, 0.385, 0, 0, 0.12),
+    // Protective chin guard / face grille bar
+    makePart(new THREE.BoxGeometry(0.46, 0.13, 0.22), '#cbd5e1', 0, -0.16, 0.24),
+    makePart(new THREE.BoxGeometry(0.34, 0.04, 0.05), '#1e293b', 0, -0.11, 0.36),
+    makePart(new THREE.BoxGeometry(0.34, 0.04, 0.05), '#1e293b', 0, -0.18, 0.35),
   ]);
 }
 
@@ -405,9 +582,10 @@ function drawShotMeter(canvas, params) {
     ratio = 0,
     shotType = 'power',
     isMegaReady = false,
+    awfulEarlyEnd = 0.24,
     greenStart = 0.64,
     greenEnd = 0.88,
-    overcharge = 0.93,
+    overcharge = 0.94,
     aimZ = 0,
     flashMode = '',
     flashLabel = '',
@@ -417,9 +595,12 @@ function drawShotMeter(canvas, params) {
 
   const meta = getShotMeta(shotType);
   const clamped = Math.max(0, Math.min(1, ratio));
+  const inAwfulEarly = clamped < awfulEarlyEnd;
   const inGreen = clamped >= greenStart && clamped <= greenEnd;
   const isLate = clamped >= overcharge;
+  const isLateYellow = clamped > greenEnd && clamped < overcharge;
   const isMegaActive = isMegaReady && shotType === 'power';
+  const isBlunderFlash = flashMode === 'blunder' || flashMode === 'late';
 
   // Curved NBA 2K side-bracket arc on the left hugging the shooter, opening right for badges.
   const cx = 148;
@@ -432,23 +613,35 @@ function drawShotMeter(canvas, params) {
   ctx.save();
   ctx.lineCap = 'round';
 
-  // Outer glow ring during green flash or sweet spot.
+  // Outer glow ring during flashes, sweet spot, or danger zones.
   if (flashMode === 'green') {
     ctx.beginPath();
     ctx.arc(cx, cy, r, a0, a1, false);
-    ctx.strokeStyle = 'rgba(0, 255, 102, 0.55)';
+    ctx.strokeStyle = 'rgba(0, 255, 102, 0.58)';
+    ctx.lineWidth = 50;
+    ctx.stroke();
+  } else if (flashMode === 'yellow') {
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, a0, a1, false);
+    ctx.strokeStyle = 'rgba(250, 204, 21, 0.45)';
+    ctx.lineWidth = 46;
+    ctx.stroke();
+  } else if (isBlunderFlash) {
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, a0, a1, false);
+    ctx.strokeStyle = pulsePhase > 0 ? 'rgba(255, 42, 42, 0.62)' : 'rgba(217, 38, 38, 0.38)';
     ctx.lineWidth = 50;
     ctx.stroke();
   } else if (inGreen) {
     ctx.beginPath();
     ctx.arc(cx, cy, r, angAt(greenStart), angAt(greenEnd), false);
-    ctx.strokeStyle = isMegaActive ? 'rgba(255, 230, 0, 0.55)' : 'rgba(0, 255, 102, 0.45)';
-    ctx.lineWidth = 42;
+    ctx.strokeStyle = isMegaActive ? 'rgba(255, 230, 0, 0.58)' : 'rgba(0, 255, 102, 0.48)';
+    ctx.lineWidth = 44;
     ctx.stroke();
-  } else if (flashMode === 'late' || isLate) {
+  } else if (isLate || inAwfulEarly) {
     ctx.beginPath();
     ctx.arc(cx, cy, r, a0, a1, false);
-    ctx.strokeStyle = 'rgba(255, 42, 42, 0.36)';
+    ctx.strokeStyle = pulsePhase > 0 ? 'rgba(255, 42, 42, 0.42)' : 'rgba(217, 38, 38, 0.24)';
     ctx.lineWidth = 44;
     ctx.stroke();
   }
@@ -456,14 +649,14 @@ function drawShotMeter(canvas, params) {
   // Thick dark navy arc outline backdrop.
   ctx.beginPath();
   ctx.arc(cx, cy, r, a0, a1, false);
-  ctx.strokeStyle = 'rgba(7, 12, 24, 0.94)';
+  ctx.strokeStyle = 'rgba(7, 12, 24, 0.95)';
   ctx.lineWidth = 38;
   ctx.stroke();
 
   // Translucent inner track.
   ctx.beginPath();
   ctx.arc(cx, cy, r, a0, a1, false);
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.17)';
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
   ctx.lineWidth = 24;
   ctx.stroke();
 
@@ -479,59 +672,97 @@ function drawShotMeter(canvas, params) {
     ctx.strokeStyle = '#eafff3';
     ctx.lineWidth = 9;
     ctx.stroke();
-  } else if (flashMode === 'late') {
+  } else if (flashMode === 'yellow') {
+    // Crisp amber yellow arc flash!
     ctx.beginPath();
     ctx.arc(cx, cy, r, a0, a1, false);
-    ctx.strokeStyle = '#ff2a2a';
+    ctx.strokeStyle = '#facc15';
     ctx.lineWidth = 26;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, a0, a1, false);
+    ctx.strokeStyle = '#fef9c3';
+    ctx.lineWidth = 7;
+    ctx.stroke();
+  } else if (isBlunderFlash) {
+    // Flashing red blunder splash!
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, a0, a1, false);
+    ctx.strokeStyle = pulsePhase > 0 ? '#ff2a2a' : '#b91c1c';
+    ctx.lineWidth = 28;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, a0, a1, false);
+    ctx.strokeStyle = '#fecaca';
+    ctx.lineWidth = 6;
     ctx.stroke();
   } else {
     ctx.lineCap = 'butt';
 
-    // Early progress fill up to current needle (capped before greenStart for base color).
-    const earlyFillEnd = Math.min(clamped, greenStart);
-    if (earlyFillEnd > 0.005) {
+    const aeA = angAt(awfulEarlyEnd);
+    const gStartA = angAt(greenStart);
+    const gEndA = angAt(greenEnd);
+    const ocA = angAt(overcharge);
+
+    // Band 1 (0% .. awfulEarlyEnd): Dark Red (Awful Early danger!)
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, a0, aeA, false);
+    ctx.strokeStyle = inAwfulEarly && pulsePhase > 0 ? '#ff2a2a' : '#d92626';
+    ctx.lineWidth = inAwfulEarly ? 26 : 23;
+    ctx.stroke();
+
+    // Band 2 (awfulEarlyEnd .. greenStart): Amber/Yellow (Early Yellow)
+    if (greenStart > awfulEarlyEnd) {
       ctx.beginPath();
-      ctx.arc(cx, cy, r, a0, angAt(earlyFillEnd), false);
-      ctx.strokeStyle = shotType === 'power' ? '#e2f4ff' : meta.color;
-      ctx.lineWidth = 22;
+      ctx.arc(cx, cy, r, aeA, gStartA, false);
+      ctx.strokeStyle = '#facc15';
+      ctx.lineWidth = (!inAwfulEarly && !inGreen && !isLateYellow && !isLate) ? 25 : 22;
       ctx.stroke();
     }
 
-    // Sweet-spot zone (blazing neon emerald, or gold/green for Mega Power!).
-    const gStartA = angAt(greenStart);
-    const gEndA = angAt(greenEnd);
+    // Band 3 (greenStart .. greenEnd): BLAZING NEON GREEN sweet spot (gold/green flash for Mega Power!)
     ctx.beginPath();
     ctx.arc(cx, cy, r, gStartA, gEndA, false);
     ctx.strokeStyle = isMegaActive ? (pulsePhase > 0 ? '#ffe600' : '#00ff66') : '#00ff66';
-    ctx.lineWidth = inGreen ? 28 : 24;
+    ctx.lineWidth = inGreen ? 29 : 25;
     ctx.stroke();
 
-    // Subtle mid highlight inside green window when needle is inside it.
     if (inGreen) {
       ctx.beginPath();
       ctx.arc(cx, cy, r, gStartA, gEndA, false);
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.72)';
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.78)';
       ctx.lineWidth = 8;
       ctx.stroke();
     }
 
-    // Between greenEnd and overcharge: amber transition fill if reached.
-    if (clamped > greenEnd) {
-      const midEnd = Math.min(clamped, overcharge);
+    // Band 4 (greenEnd .. overcharge): Amber/Yellow (Late Yellow sliver!)
+    if (overcharge > greenEnd) {
       ctx.beginPath();
-      ctx.arc(cx, cy, r, gEndA, angAt(midEnd), false);
-      ctx.strokeStyle = '#ff9500';
-      ctx.lineWidth = 22;
+      ctx.arc(cx, cy, r, gEndA, ocA, false);
+      ctx.strokeStyle = '#facc15';
+      ctx.lineWidth = isLateYellow ? 26 : 22;
       ctx.stroke();
     }
 
-    // Fiery red overcharge tip!
+    // Band 5 (overcharge .. 100%): Flashing Bright Red (Awful Late danger!)
     ctx.beginPath();
-    ctx.arc(cx, cy, r, angAt(overcharge), a1, false);
-    ctx.strokeStyle = '#ff2a2a';
-    ctx.lineWidth = isLate ? 28 : 24;
+    ctx.arc(cx, cy, r, ocA, a1, false);
+    ctx.strokeStyle = pulsePhase > 0 || isLate ? '#ff2a2a' : '#ff6b6b';
+    ctx.lineWidth = isLate ? 29 : 24;
     ctx.stroke();
+
+    // Subtle dark dividers at awfulEarlyEnd & overcharge.
+    [awfulEarlyEnd, overcharge].forEach((tVal) => {
+      const ang = angAt(tVal);
+      const ca = Math.cos(ang);
+      const sa = Math.sin(ang);
+      ctx.beginPath();
+      ctx.moveTo(cx + ca * (r - 14), cy + sa * (r - 14));
+      ctx.lineTo(cx + ca * (r + 14), cy + sa * (r + 14));
+      ctx.strokeStyle = '#070c18';
+      ctx.lineWidth = 3;
+      ctx.stroke();
+    });
 
     // Crisp white boundary ticks framing the Green sweet spot.
     [greenStart, greenEnd].forEach((tVal) => {
@@ -539,10 +770,10 @@ function drawShotMeter(canvas, params) {
       const ca = Math.cos(ang);
       const sa = Math.sin(ang);
       ctx.beginPath();
-      ctx.moveTo(cx + ca * (r - 17), cy + sa * (r - 17));
-      ctx.lineTo(cx + ca * (r + 17), cy + sa * (r + 17));
+      ctx.moveTo(cx + ca * (r - 18), cy + sa * (r - 18));
+      ctx.lineTo(cx + ca * (r + 18), cy + sa * (r + 18));
       ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 4;
+      ctx.lineWidth = 4.2;
       ctx.stroke();
     });
 
@@ -550,7 +781,7 @@ function drawShotMeter(canvas, params) {
     const na = angAt(clamped);
     const nca = Math.cos(na);
     const nsa = Math.sin(na);
-    const needleColor = isLate ? '#ff3b30' : inGreen ? '#00ff66' : '#ffffff';
+    const needleColor = (isLate || inAwfulEarly) ? '#ff2a2a' : inGreen ? '#00ff66' : '#fef08a';
 
     // Dark-outlined radial bar across arc.
     ctx.beginPath();
@@ -610,35 +841,51 @@ function drawShotMeter(canvas, params) {
     return;
   }
 
-  if (flashMode === 'late') {
-    ctx.font = '900 38px Impact, "Arial Black", system-ui, sans-serif';
+  if (isBlunderFlash) {
+    const headline = flashLabel || 'WHIFF!';
+    ctx.font = '900 36px Impact, "Arial Black", system-ui, sans-serif';
     ctx.lineWidth = 8;
     ctx.strokeStyle = '#450a0a';
-    ctx.strokeText('LATE!', bx - 6, 120);
-    ctx.fillStyle = '#ff3b30';
-    ctx.fillText('LATE!', bx - 6, 120);
+    ctx.strokeText(headline, bx - 6, 118);
+    ctx.fillStyle = pulsePhase > 0 ? '#ffe600' : '#ff3b30';
+    ctx.fillText(headline, bx - 6, 118);
+    const subText = (flashSub || 'AWFUL RELEASE').slice(0, 16);
     ctx.font = '900 13px system-ui, sans-serif';
     ctx.lineWidth = 4;
     ctx.strokeStyle = '#070c18';
-    ctx.strokeText('OVERCHARGED', bx - 6, 150);
+    ctx.strokeText(subText, bx - 6, 150);
     ctx.fillStyle = '#fecaca';
-    ctx.fillText('OVERCHARGED', bx - 6, 150);
+    ctx.fillText(subText, bx - 6, 150);
     return;
   }
 
-  if (flashMode === 'early') {
+  if (flashMode === 'yellow' || flashMode === 'early') {
+    const headline = flashLabel || 'EARLY';
     ctx.font = '900 30px Impact, "Arial Black", system-ui, sans-serif';
-    ctx.lineWidth = 6;
+    ctx.lineWidth = 7;
+    ctx.strokeStyle = '#422006';
+    ctx.strokeText(headline, bx - 6, 120);
+    ctx.fillStyle = '#facc15';
+    ctx.fillText(headline, bx - 6, 120);
+    const subText = (flashSub || 'ALMOST GREEN!').slice(0, 16);
+    ctx.font = '900 12.5px system-ui, sans-serif';
+    ctx.lineWidth = 4;
     ctx.strokeStyle = '#070c18';
-    ctx.strokeText('EARLY', bx - 6, 128);
-    ctx.fillStyle = '#bae6fd';
-    ctx.fillText('EARLY', bx - 6, 128);
+    ctx.strokeText(subText, bx - 6, 150);
+    ctx.fillStyle = '#fef9c3';
+    ctx.fillText(subText, bx - 6, 150);
     return;
   }
 
   // Active charging strike badge.
   const badgeText = isMegaActive ? 'MEGA!' : meta.label;
-  const badgeBorder = isMegaActive ? '#ffe600' : (inGreen ? '#00ff66' : meta.color);
+  const badgeBorder = isMegaActive
+    ? '#ffe600'
+    : inGreen
+      ? '#00ff66'
+      : (isLate || inAwfulEarly)
+        ? '#ff2a2a'
+        : '#facc15';
   const pillW = 122;
   const pillH = 38;
   const pillX = bx - 8 - pillW * 0.5;
@@ -666,12 +913,20 @@ function drawShotMeter(canvas, params) {
     ctx.fillText('RELEASE!', pillX + pillW * 0.5, 159);
   } else if (isLate) {
     ctx.strokeText('TOO LATE!', pillX + pillW * 0.5, 159);
-    ctx.fillStyle = '#ff3b30';
+    ctx.fillStyle = '#ff2a2a';
     ctx.fillText('TOO LATE!', pillX + pillW * 0.5, 159);
+  } else if (inAwfulEarly) {
+    ctx.strokeText('TOO EARLY!', pillX + pillW * 0.5, 159);
+    ctx.fillStyle = '#ff5555';
+    ctx.fillText('TOO EARLY!', pillX + pillW * 0.5, 159);
+  } else if (isLateYellow) {
+    ctx.strokeText('SLIGHT LATE', pillX + pillW * 0.5, 159);
+    ctx.fillStyle = '#facc15';
+    ctx.fillText('SLIGHT LATE', pillX + pillW * 0.5, 159);
   } else {
     const aimArrow = aimZ < -0.18 ? '▲ UP' : aimZ > 0.18 ? '▼ DN' : '↑↓ AIM';
     ctx.strokeText(aimArrow, pillX + pillW * 0.5, 159);
-    ctx.fillStyle = '#e2e8f0';
+    ctx.fillStyle = '#fde047';
     ctx.fillText(aimArrow, pillX + pillW * 0.5, 159);
   }
 }
@@ -708,9 +963,10 @@ export class EntityManager {
     this.goalieMaxStamina = 100.0;
     this.runSpeed = 12.5;
     this.shotChargeTimeSec = 0.72;
+    this.awfulEarlyEnd = 0.24;
     this.greenZoneStart = 0.64;
     this.greenZoneEnd = 0.88;
-    this.overchargeThreshold = 0.93;
+    this.overchargeThreshold = 0.94;
     this.curlerSpin = 22.0;
     this.trivelaSpin = 27.0;
     this.greenCurveBonus = 1.65;
@@ -747,15 +1003,16 @@ export class EntityManager {
 
     // Shared toon gradient map & geometries (reused across every player, hat, and goalie).
     this._gradientMap = createToonGradientMap();
+    this._teamGeomHex = ['', ''];
     this._geoms = {
-      torso: new THREE.BoxGeometry(0.72, 0.68, 0.54),
-      shorts: new THREE.BoxGeometry(0.68, 0.3, 0.48),
+      torsoTeam: [null, null],
+      armTeam: [null, null],
+      legTeam: [null, null],
+      goalieTorsoTeam: [null, null],
+      goalieArmTeam: [null, null],
+      goalieLegTeam: [null, null],
       head: buildPlayerHeadGeometry(),
-      foot: new THREE.BoxGeometry(0.28, 0.24, 0.46),
-      arm: new THREE.BoxGeometry(0.24, 0.52, 0.24),
-      goalieBody: new THREE.BoxGeometry(1.16, 1.28, 0.78),
       goalieHead: buildGoalieHeadGeometry(),
-      goalieGlove: new THREE.BoxGeometry(0.42, 0.42, 0.42),
       ball: buildSoccerBallGeometry(),
       ballAura: new THREE.IcosahedronGeometry(1.38, 0),
       localRing: new THREE.RingGeometry(0.96, 1.24, 24),
@@ -779,10 +1036,7 @@ export class EntityManager {
     this._mats = {
       hat: new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: this._gradientMap }),
       head: new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: this._gradientMap }),
-      shorts: new THREE.MeshToonMaterial({ color: 0x1e293b, gradientMap: this._gradientMap }),
-      shoe: new THREE.MeshToonMaterial({ color: 0xf8fafc, gradientMap: this._gradientMap }),
-      skinArm: new THREE.MeshToonMaterial({ color: 0xf7c8a0, gradientMap: this._gradientMap }),
-      goalieGlove: new THREE.MeshToonMaterial({ color: 0xffffff, gradientMap: this._gradientMap }),
+      actor: new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: this._gradientMap }),
       bossCrown: new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: this._gradientMap }),
       ball: new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: this._gradientMap }),
       ballAuraFire: new THREE.MeshBasicMaterial({
@@ -831,6 +1085,9 @@ export class EntityManager {
     this.roster = new Map(); // id -> { id, name, team, hat, isBoss }
     this.players = new Map(); // id -> rig
     this.goalies = new Map(); // team (0 | 1) -> rig
+
+    // Build initial cached team-colored articulated geometries (rebuilt if room hex changes).
+    this._rebuildTeamGeometries();
 
     // Ball rig.
     this.ballMesh = new THREE.Mesh(this._geoms.ball, this._mats.ball);
@@ -1032,6 +1289,55 @@ export class EntityManager {
     return team === 1 ? this.teamBlueHex : this.teamRedHex;
   }
 
+  _rebuildTeamGeometries() {
+    for (let t = 0; t <= 1; t++) {
+      const hex = this._teamHex(t);
+      if (this._teamGeomHex[t] === hex && this._geoms.torsoTeam[t]) continue;
+
+      const oldTorso = this._geoms.torsoTeam[t];
+      const oldArm = this._geoms.armTeam[t];
+      const oldLeg = this._geoms.legTeam[t];
+      const oldGTorso = this._geoms.goalieTorsoTeam[t];
+      const oldGArm = this._geoms.goalieArmTeam[t];
+      const oldGLeg = this._geoms.goalieLegTeam[t];
+
+      this._geoms.torsoTeam[t] = buildPlayerTorsoGeometry(hex);
+      this._geoms.armTeam[t] = buildPlayerArmGeometry(hex);
+      this._geoms.legTeam[t] = buildPlayerLegGeometry(hex);
+      this._geoms.goalieTorsoTeam[t] = buildGoalieTorsoGeometry(hex);
+      this._geoms.goalieArmTeam[t] = buildGoalieArmGeometry(hex);
+      this._geoms.goalieLegTeam[t] = buildGoalieLegGeometry(hex);
+      this._teamGeomHex[t] = hex;
+
+      // Swap live rigs before disposing old geometries so there is zero flicker.
+      for (const rig of this.players.values()) {
+        if (rig.team === t) {
+          rig.torso.geometry = this._geoms.torsoTeam[t];
+          rig.leftArm.geometry = this._geoms.armTeam[t];
+          rig.rightArm.geometry = this._geoms.armTeam[t];
+          rig.leftLeg.geometry = this._geoms.legTeam[t];
+          rig.rightLeg.geometry = this._geoms.legTeam[t];
+        }
+      }
+      for (const g of this.goalies.values()) {
+        if (g.team === t) {
+          g.torso.geometry = this._geoms.goalieTorsoTeam[t];
+          g.leftArm.geometry = this._geoms.goalieArmTeam[t];
+          g.rightArm.geometry = this._geoms.goalieArmTeam[t];
+          g.leftLeg.geometry = this._geoms.goalieLegTeam[t];
+          g.rightLeg.geometry = this._geoms.goalieLegTeam[t];
+        }
+      }
+
+      if (oldTorso) oldTorso.dispose();
+      if (oldArm) oldArm.dispose();
+      if (oldLeg) oldLeg.dispose();
+      if (oldGTorso) oldGTorso.dispose();
+      if (oldGArm) oldGArm.dispose();
+      if (oldGLeg) oldGLeg.dispose();
+    }
+  }
+
   _createPlayerRig(id, info) {
     const team = info.team === 1 ? 1 : 0;
     const teamHex = this._teamHex(team);
@@ -1040,45 +1346,53 @@ export class EntityManager {
     const bodyPivot = new THREE.Group();
     root.add(bodyPivot);
 
-    const torsoMat = new THREE.MeshToonMaterial({
-      color: teamHex,
-      gradientMap: this._gradientMap,
-    });
-    const torso = new THREE.Mesh(this._geoms.torso, torsoMat);
-    torso.position.y = 0.92;
-    bodyPivot.add(torso);
+    // Articulated upper body pivoted at waist (y = 0.78) for sprint lean, twist, wind-up & idle breathing!
+    const spinePivot = new THREE.Group();
+    spinePivot.position.set(0, 0.78, 0);
+    bodyPivot.add(spinePivot);
 
-    const shorts = new THREE.Mesh(this._geoms.shorts, this._mats.shorts);
-    shorts.position.y = 0.48;
-    bodyPivot.add(shorts);
+    // 1 merged vertex-colored torso mesh (chest + collar + stripe + shoulder caps + shorts waist + neck).
+    const torso = new THREE.Mesh(this._geoms.torsoTeam[team], this._mats.actor);
+    spinePivot.add(torso);
 
-    const leftFoot = new THREE.Mesh(this._geoms.foot, this._mats.shoe);
-    leftFoot.position.set(-0.2, 0.14, 0.04);
-    bodyPivot.add(leftFoot);
+    // Shoulder-pivoted arms (1 merged mesh each: sleeve + cuff + forearm + hand).
+    const leftArmPivot = new THREE.Group();
+    leftArmPivot.position.set(-0.37, 0.46, 0);
+    const leftArm = new THREE.Mesh(this._geoms.armTeam[team], this._mats.actor);
+    leftArmPivot.add(leftArm);
+    spinePivot.add(leftArmPivot);
 
-    const rightFoot = new THREE.Mesh(this._geoms.foot, this._mats.shoe);
-    rightFoot.position.set(0.2, 0.14, 0.04);
-    bodyPivot.add(rightFoot);
+    const rightArmPivot = new THREE.Group();
+    rightArmPivot.position.set(0.37, 0.46, 0);
+    const rightArm = new THREE.Mesh(this._geoms.armTeam[team], this._mats.actor);
+    rightArmPivot.add(rightArm);
+    spinePivot.add(rightArmPivot);
 
-    const leftArm = new THREE.Mesh(this._geoms.arm, this._mats.skinArm);
-    leftArm.position.set(-0.48, 0.92, 0.05);
-    bodyPivot.add(leftArm);
-
-    const rightArm = new THREE.Mesh(this._geoms.arm, this._mats.skinArm);
-    rightArm.position.set(0.48, 0.92, 0.05);
-    bodyPivot.add(rightArm);
-
+    // Expressive sculpted soccer head inside spinePivot.
     const headGroup = new THREE.Group();
-    headGroup.position.set(0, 1.56, 0);
+    headGroup.position.set(0, 0.68, 0);
     const headMesh = new THREE.Mesh(this._geoms.head, this._mats.head);
     headGroup.add(headMesh);
-    bodyPivot.add(headGroup);
+    spinePivot.add(headGroup);
 
     // Hat mesh (swapped cleanly without allocating geometry!).
     const hatMesh = new THREE.Mesh(this._geoms.hats.traffic_cone, this._mats.hat);
-    hatMesh.position.y = 0.34;
+    hatMesh.position.y = 0.36;
     hatMesh.visible = false;
     headGroup.add(hatMesh);
+
+    // Hip-pivoted full legs (1 merged mesh each: shorts cuff + thigh/knee + striped sock + cleat reaching sole y = -0.78!).
+    const leftLegPivot = new THREE.Group();
+    leftLegPivot.position.set(-0.17, 0.78, 0);
+    const leftLeg = new THREE.Mesh(this._geoms.legTeam[team], this._mats.actor);
+    leftLegPivot.add(leftLeg);
+    bodyPivot.add(leftLegPivot);
+
+    const rightLegPivot = new THREE.Group();
+    rightLegPivot.position.set(0.17, 0.78, 0);
+    const rightLeg = new THREE.Mesh(this._geoms.legTeam[team], this._mats.actor);
+    rightLegPivot.add(rightLeg);
+    bodyPivot.add(rightLegPivot);
 
     // Boss Mode floating golden crown (stays upright above headGroup).
     const bossCrown = new THREE.Mesh(this._geoms.hats.crown, this._mats.bossCrown);
@@ -1097,7 +1411,7 @@ export class EntityManager {
     nameSprite.position.set(0, 2.55, 0);
     root.add(nameSprite);
 
-    // Comic taunt speech bubble sprite (hidden until taunt event).
+    // Comic taunt / blunder speech bubble sprite (hidden until event).
     const bubbleCanvas = document.createElement('canvas');
     bubbleCanvas.width = 256;
     bubbleCanvas.height = 96;
@@ -1116,13 +1430,16 @@ export class EntityManager {
       id,
       root,
       bodyPivot,
+      spinePivot,
       torso,
-      torsoMat,
-      shorts,
-      leftFoot,
-      rightFoot,
+      leftArmPivot,
+      rightArmPivot,
       leftArm,
       rightArm,
+      leftLegPivot,
+      rightLegPivot,
+      leftLeg,
+      rightLeg,
       headGroup,
       hatMesh,
       bossCrown,
@@ -1139,11 +1456,19 @@ export class EntityManager {
       team,
       hat: 'none',
       isBoss: Boolean(info.isBoss),
-      // Animation timers & live state.
+      // Animation timers & live procedural state.
       x: 0,
       z: 0,
       rot: 0,
-      stride: 0,
+      prevRot: 0,
+      rotInit: false,
+      smoothRoll: 0,
+      headYaw: 0,
+      stridePhase: Math.random() * Math.PI * 2,
+      kickAnimTimer: 0,
+      kickStyle: 'power',
+      blunderAnimTimer: 0,
+      blunderType: 'whiff',
       shoveAnim: 0,
       tauntTimer: 0,
       tauntIsStomp: false,
@@ -1178,6 +1503,7 @@ export class EntityManager {
     const nextHat = info.hat || 'none';
     const teamHex = this._teamHex(nextTeam);
 
+    const needsTeamSwap = nextTeam !== rig.team;
     const needsNameRedraw =
       nextName !== rig.name || nextTeam !== rig.team || nextBoss !== rig.isBoss || rig._lastTeamHex !== teamHex;
 
@@ -1185,7 +1511,13 @@ export class EntityManager {
     rig.name = nextName;
     rig.isBoss = nextBoss;
     rig._lastTeamHex = teamHex;
-    rig.torsoMat.color.set(teamHex);
+    if (needsTeamSwap) {
+      rig.torso.geometry = this._geoms.torsoTeam[nextTeam];
+      rig.leftArm.geometry = this._geoms.armTeam[nextTeam];
+      rig.rightArm.geometry = this._geoms.armTeam[nextTeam];
+      rig.leftLeg.geometry = this._geoms.legTeam[nextTeam];
+      rig.rightLeg.geometry = this._geoms.legTeam[nextTeam];
+    }
     rig.bossCrown.visible = nextBoss;
     if (nextHat !== rig.hat) {
       this._applyPlayerHat(rig, nextHat);
@@ -1198,7 +1530,6 @@ export class EntityManager {
 
   _disposePlayerRig(rig) {
     this.group.remove(rig.root);
-    rig.torsoMat.dispose();
     rig.nameTex.dispose();
     rig.nameMat.dispose();
     rig.bubbleTex.dispose();
@@ -1207,31 +1538,52 @@ export class EntityManager {
 
   _createGoalieRig(team) {
     const t = team === 1 ? 1 : 0;
-    const teamHex = this._teamHex(t);
 
     const root = new THREE.Group();
     const bodyPivot = new THREE.Group();
     root.add(bodyPivot);
 
+    // Per-goalie material lets RAGE mode tint the entire articulated keeper fiery crimson.
     const bodyMat = new THREE.MeshToonMaterial({
-      color: teamHex,
+      color: 0xffffff,
+      vertexColors: true,
       gradientMap: this._gradientMap,
     });
-    const body = new THREE.Mesh(this._geoms.goalieBody, bodyMat);
-    body.position.y = 0.72;
-    bodyPivot.add(body);
+
+    const spinePivot = new THREE.Group();
+    spinePivot.position.set(0, 0.82, 0);
+    bodyPivot.add(spinePivot);
+
+    const torso = new THREE.Mesh(this._geoms.goalieTorsoTeam[t], bodyMat);
+    spinePivot.add(torso);
+
+    const leftArmPivot = new THREE.Group();
+    leftArmPivot.position.set(-0.49, 0.52, 0);
+    const leftArm = new THREE.Mesh(this._geoms.goalieArmTeam[t], bodyMat);
+    leftArmPivot.add(leftArm);
+    spinePivot.add(leftArmPivot);
+
+    const rightArmPivot = new THREE.Group();
+    rightArmPivot.position.set(0.49, 0.52, 0);
+    const rightArm = new THREE.Mesh(this._geoms.goalieArmTeam[t], bodyMat);
+    rightArmPivot.add(rightArm);
+    spinePivot.add(rightArmPivot);
 
     const head = new THREE.Mesh(this._geoms.goalieHead, this._mats.head);
-    head.position.set(0, 1.66, 0);
-    bodyPivot.add(head);
+    head.position.set(0, 0.78, 0);
+    spinePivot.add(head);
 
-    const leftGlove = new THREE.Mesh(this._geoms.goalieGlove, this._mats.goalieGlove);
-    leftGlove.position.set(-0.84, 0.96, 0.28);
-    bodyPivot.add(leftGlove);
+    const leftLegPivot = new THREE.Group();
+    leftLegPivot.position.set(-0.22, 0.82, 0);
+    const leftLeg = new THREE.Mesh(this._geoms.goalieLegTeam[t], bodyMat);
+    leftLegPivot.add(leftLeg);
+    bodyPivot.add(leftLegPivot);
 
-    const rightGlove = new THREE.Mesh(this._geoms.goalieGlove, this._mats.goalieGlove);
-    rightGlove.position.set(0.84, 0.96, 0.28);
-    bodyPivot.add(rightGlove);
+    const rightLegPivot = new THREE.Group();
+    rightLegPivot.position.set(0.22, 0.82, 0);
+    const rightLeg = new THREE.Mesh(this._geoms.goalieLegTeam[t], bodyMat);
+    rightLegPivot.add(rightLeg);
+    bodyPivot.add(rightLegPivot);
 
     // Floating stamina / KO / RAGE bar sprite.
     const barCanvas = document.createElement('canvas');
@@ -1243,7 +1595,7 @@ export class EntityManager {
     const barMat = new THREE.SpriteMaterial({ map: barTex, transparent: true, depthTest: false });
     const barSprite = new THREE.Sprite(barMat);
     barSprite.scale.set(2.3, 0.65, 1);
-    barSprite.position.set(0, 2.58, 0);
+    barSprite.position.set(0, 2.75, 0);
     root.add(barSprite);
 
     this.group.add(root);
@@ -1252,15 +1604,25 @@ export class EntityManager {
       team: t,
       root,
       bodyPivot,
+      spinePivot,
+      torso,
       bodyMat,
-      leftGlove,
-      rightGlove,
+      leftArmPivot,
+      rightArmPivot,
+      leftArm,
+      rightArm,
+      leftLegPivot,
+      rightLegPivot,
+      leftLeg,
+      rightLeg,
       barCanvas,
       barTex,
       barMat,
       barSprite,
       x: t === 0 ? -22.5 : 22.5,
       z: 0,
+      prevZ: 0,
+      shufflePhase: 0,
       state: 'NORMAL',
       stun: 0,
       stamina: this.goalieMaxStamina,
@@ -1312,6 +1674,9 @@ export class EntityManager {
         }
         if (Number.isFinite(ds.shotChargeTimeSec) && ds.shotChargeTimeSec > 0.1) {
           this.shotChargeTimeSec = ds.shotChargeTimeSec;
+        }
+        if (Number.isFinite(ds.awfulEarlyEnd) && ds.awfulEarlyEnd >= 0 && ds.awfulEarlyEnd < 1) {
+          this.awfulEarlyEnd = ds.awfulEarlyEnd;
         }
         if (Number.isFinite(ds.greenZoneStart) && ds.greenZoneStart >= 0 && ds.greenZoneStart < 1) {
           this.greenZoneStart = ds.greenZoneStart;
@@ -1367,10 +1732,13 @@ export class EntityManager {
       }
     }
 
-    // Refresh goalie jersey colors if style changed.
+    // Rebuild cached vertex-colored team geometries if room colors changed.
+    this._rebuildTeamGeometries();
+
+    // Refresh goalie material tint if not raging.
     for (const rig of this.goalies.values()) {
       if (rig.state !== 'RAGE') {
-        rig.bodyMat.color.set(this._teamHex(rig.team));
+        rig.bodyMat.color.setHex(0xffffff);
       }
     }
   }
@@ -1755,6 +2123,11 @@ export class EntityManager {
         break;
       }
       case 'mega_shot': {
+        const kicker = this.players.get(ev.playerId);
+        if (kicker) {
+          kicker.kickAnimTimer = 0.3;
+          kicker.kickStyle = 'power';
+        }
         const bx = this._ballPos.x;
         const by = Math.max(0.8, this._ballPos.y);
         const bz = this._ballPos.z;
@@ -1766,6 +2139,11 @@ export class EntityManager {
         break;
       }
       case 'perfect_shot': {
+        const kicker = this.players.get(ev.playerId);
+        if (kicker) {
+          kicker.kickAnimTimer = 0.3;
+          kicker.kickStyle = ev.shotType || 'power';
+        }
         const actorPos = this._resolveActorPos(ev.playerId);
         const px = Number.isFinite(ev.x) && (ev.x !== 0 || ev.z !== 0) ? ev.x : (actorPos?.x ?? this._ballPos.x);
         const pz = Number.isFinite(ev.z) && (ev.x !== 0 || ev.z !== 0) ? ev.z : (actorPos?.z ?? this._ballPos.z);
@@ -1780,9 +2158,60 @@ export class EntityManager {
         }
         break;
       }
+      case 'pass': {
+        const passer = this.players.get(ev.playerId);
+        if (passer) {
+          passer.kickAnimTimer = 0.3;
+          passer.kickStyle = 'pass';
+        }
+        break;
+      }
+      case 'shot_blunder': {
+        const blunderType = ev.blunderType || 'whiff';
+        const st = ev.shotType || 'power';
+        const shooter = this.players.get(ev.playerId);
+        if (shooter) {
+          shooter.blunderAnimTimer = 0.65;
+          shooter.blunderType = blunderType;
+          shooter.bubbleTimer = 1.5;
+          drawSpeechBubble(shooter.bubbleCanvas, ev.phrase || 'WHOA!!', true);
+          shooter.bubbleTex.needsUpdate = true;
+          shooter.bubbleSprite.visible = true;
+        }
+        const actorPos = this._resolveActorPos(ev.playerId);
+        const bx = Number.isFinite(ev.x) && (ev.x !== 0 || ev.z !== 0) ? ev.x : (actorPos?.x ?? this._ballPos.x);
+        const bz = Number.isFinite(ev.z) && (ev.x !== 0 || ev.z !== 0) ? ev.z : (actorPos?.z ?? this._ballPos.z);
+
+        if (blunderType === 'whiff') {
+          // Big dust cloud puff + bright spinning cartoon star sparks!
+          this._emitBurst(bx, 0.25, bz, 18, 2.2, 8.2, ['#c8b58a', '#e5e7eb', '#9eb878'], 0.38, 0.56, 2.5, 3.2, 2);
+          this._emitBurst(bx, 1.0, bz, 12, 3.5, 11.5, ['#ffe600', '#ff7a18', '#ffffff'], 0.28, 0.52, 10, 7.2, 0);
+          this._spawnShockwave(bx, bz, '#ff7a18', 4.6, 0.36);
+        } else if (blunderType === 'shank') {
+          // Wild red-orange scuff sparks spraying off the boot!
+          this._emitBurst(bx, 0.55, bz, 22, 4.5, 15.5, ['#ff2a2a', '#ff6b00', '#ffe600', '#ffffff'], 0.28, 0.44, 13, 6.2, 0);
+          this._spawnShockwave(bx, bz, '#ff2a2a', 5.2, 0.34);
+        } else {
+          // Comedic tiny puff of 6 dust cubes for a trickle/scuff!
+          this._emitBurst(bx, 0.2, bz, 6, 1.0, 3.8, ['#c8b58a', '#d1d5db', '#e5e7eb'], 0.28, 0.46, 3.5, 2.2, 2);
+        }
+
+        const isLocal = (ev.playerId && ev.playerId === this._localPlayerId) ||
+          (!ev.playerId && this._time - this._lastLocalRelease.time < 0.45);
+        if (isLocal) {
+          const shortLabel = blunderType === 'shank' ? 'SHANK!' : (blunderType === 'trickle' ? 'SCUFFED!' : 'WHIFF!');
+          this._triggerMeterFlash('blunder', st, shortLabel, ev.bannerText || 'AWFUL RELEASE', 0.68, bx, bz);
+        }
+        break;
+      }
       case 'kick': {
         const st = ev.shotType || 'power';
         const q = ev.quality || '';
+        const kicker = this.players.get(ev.playerId);
+        if (kicker) {
+          kicker.kickAnimTimer = 0.3;
+          kicker.kickStyle = st;
+        }
         const isLocal = (ev.playerId && ev.playerId === this._localPlayerId) ||
           (!ev.playerId && this._time - this._lastLocalRelease.time < 0.45);
         const meta = getShotMeta(st);
@@ -1798,9 +2227,11 @@ export class EntityManager {
           if (q === 'green' && !(this._meterFlash.timer > 0.2 && this._meterFlash.mode === 'green')) {
             this._triggerMeterFlash('green', st, 'GREEN!', getGreenBannerText(st), 0.7, kx, kz);
           } else if (q === 'late' && this._meterFlash.mode !== 'green') {
-            this._triggerMeterFlash('late', st, 'LATE!', 'OVERCHARGED', 0.58, kx, kz);
-          } else if (q === 'early' && this._meterFlash.timer <= 0 && this._lastLocalRelease.ratio >= 0.12) {
-            this._triggerMeterFlash('early', st, 'EARLY', '', 0.28, kx, kz);
+            this._triggerMeterFlash('blunder', st, 'LATE!', 'OVERCHARGED', 0.58, kx, kz);
+          } else if (q === 'late_yellow' && !(this._meterFlash.timer > 0.1 && (this._meterFlash.mode === 'green' || this._meterFlash.mode === 'blunder'))) {
+            this._triggerMeterFlash('yellow', st, 'SLIGHT LATE', 'SO CLOSE!', 0.48, kx, kz);
+          } else if (q === 'early' && !(this._meterFlash.timer > 0.1 && (this._meterFlash.mode === 'green' || this._meterFlash.mode === 'blunder'))) {
+            this._triggerMeterFlash('yellow', st, 'EARLY', 'ALMOST GREEN!', 0.48, kx, kz);
           }
         }
         break;
@@ -2206,14 +2637,14 @@ export class EntityManager {
       rig.stun = Number.isFinite(sp.stun) ? sp.stun : 0;
       rig.fire = Boolean(sp.fire);
 
-      // Boss Mode rig scaling & Big Head Mode head scaling.
+      // Boss Mode rig scaling & Big Head Mode head scaling (headGroup lives inside spinePivot at y=0.78).
       const baseScale = rig.isBoss ? this.bossScale : 1.0;
       rig.root.scale.setScalar(baseScale);
       rig.headGroup.scale.setScalar(this.headScale);
 
-      const headOffsetY = 1.56 + (this.headScale - 1.0) * 0.34;
+      const headOffsetY = 0.68 + (this.headScale - 1.0) * 0.34;
       rig.headGroup.position.y = headOffsetY;
-      const topY = headOffsetY + 0.55 * this.headScale;
+      const topY = 0.78 + headOffsetY + 0.52 * this.headScale;
       if (rig.isBoss) {
         rig.bossCrown.visible = true;
         rig.bossCrown.position.y = topY + 0.38 + Math.sin(this._time * 4.5 + i) * 0.1;
@@ -2228,22 +2659,53 @@ export class EntityManager {
         rig.tauntTimer = Math.min(0.5, sp.taunt);
       }
 
-      // Compute posture & animations.
+      // Compute smooth angular turn velocity for athletic banking roll.
+      let dRot = 0;
+      if (rig.rotInit) {
+        dRot = rot - rig.prevRot;
+        while (dRot > Math.PI) dRot -= Math.PI * 2;
+        while (dRot < -Math.PI) dRot += Math.PI * 2;
+      } else {
+        rig.rotInit = true;
+      }
+      rig.prevRot = rot;
+      const yawVel = safeDt > 0.001 ? Math.max(-10, Math.min(10, dRot / safeDt)) : 0;
+      const targetBank = pState === 'NORMAL'
+        ? Math.max(-0.4, Math.min(0.4, -yawVel * 0.048 * Math.min(1, speed / 4.0)))
+        : 0;
+      rig.smoothRoll += (targetBank - rig.smoothRoll) * (1 - Math.exp(-safeDt * 12));
+
+      // Advance procedural action timers.
+      if (rig.kickAnimTimer > 0) rig.kickAnimTimer = Math.max(0, rig.kickAnimTimer - safeDt);
+      if (rig.blunderAnimTimer > 0) rig.blunderAnimTimer = Math.max(0, rig.blunderAnimTimer - safeDt);
+      if (rig.shoveAnim > 0) rig.shoveAnim = Math.max(0, rig.shoveAnim - safeDt);
+
+      // Compute shot-charging state (0ms local prediction when owning the ball!).
+      const isLocalCharge = localPlayerId && sp.id === localPlayerId && this._localPreview.shootHeld && Boolean(ball && ball.owner === localPlayerId);
+      const activeChargeSec = isLocalCharge ? this._localPreview.chargeTime : (Number.isFinite(sp.charge) ? sp.charge : 0);
+      const isChargingShot = pState === 'NORMAL' && activeChargeSec > 0.02;
+      const chargeRatio = Math.max(0, Math.min(1, activeChargeSec / Math.max(0.1, this.shotChargeTimeSec)));
+      const activeShotType = isLocalCharge ? this._localPreview.shotType : (sp.shotType || 'power');
+
+      // Reset articulated hierarchy baseline cleanly each frame.
       let hopY = 0;
       let pitchX = 0;
       let spinY = 0;
       let rollZ = 0;
       let bodyScaleY = 1.0;
 
-      // Reset limb baseline so transitions out of skill states stay crisp.
-      rig.leftFoot.position.set(-0.2, 0.14, 0.04);
-      rig.rightFoot.position.set(0.2, 0.14, 0.04);
-      rig.leftFoot.rotation.set(0, 0, 0);
-      rig.rightFoot.rotation.set(0, 0, 0);
-      rig.leftArm.position.set(-0.48, 0.92, 0.05);
-      rig.rightArm.position.set(0.48, 0.92, 0.05);
-      rig.leftArm.rotation.set(0, 0, 0);
-      rig.rightArm.rotation.set(0, 0, 0);
+      rig.spinePivot.position.set(0, 0.78, 0);
+      rig.spinePivot.rotation.set(0, 0, 0);
+      rig.spinePivot.scale.set(1, 1, 1);
+      rig.leftLegPivot.position.set(-0.17, 0.78, 0);
+      rig.rightLegPivot.position.set(0.17, 0.78, 0);
+      rig.leftLegPivot.rotation.set(0, 0, 0);
+      rig.rightLegPivot.rotation.set(0, 0, 0);
+      rig.leftArmPivot.position.set(-0.37, 0.46, 0);
+      rig.rightArmPivot.position.set(0.37, 0.46, 0);
+      rig.leftArmPivot.rotation.set(0, 0, 0);
+      rig.rightArmPivot.rotation.set(0, 0, 0);
+      let targetHeadYaw = 0;
 
       if (rig.tauntTimer > 0) {
         rig.tauntTimer = Math.max(0, rig.tauntTimer - safeDt);
@@ -2251,110 +2713,237 @@ export class EntityManager {
         if (rig.tauntIsStomp) {
           hopY = Math.sin(t * Math.PI) * 2.2;
           pitchX = Math.sin(t * Math.PI * 2) * 0.35;
+          rig.leftLegPivot.rotation.x = -0.65 * Math.sin(t * Math.PI);
+          rig.rightLegPivot.rotation.x = 0.45 * Math.sin(t * Math.PI);
+          rig.leftArmPivot.rotation.z = -1.25;
+          rig.rightArmPivot.rotation.z = 1.25;
         } else {
           hopY = Math.sin(t * Math.PI) * 1.45;
           spinY = t * Math.PI * 2;
           pitchX = -t * Math.PI * 2;
+          rig.leftArmPivot.rotation.z = -0.95;
+          rig.rightArmPivot.rotation.z = 0.95;
         }
       }
 
       if (pState === 'DIVING') {
         pitchX = Math.PI * 0.5;
         hopY = 0.65;
-        rig.leftArm.rotation.x = -Math.PI * 0.45;
-        rig.rightArm.rotation.x = -Math.PI * 0.45;
+        rig.leftArmPivot.rotation.x = -Math.PI * 0.92;
+        rig.rightArmPivot.rotation.x = -Math.PI * 0.92;
+        rig.leftArmPivot.rotation.z = -0.22;
+        rig.rightArmPivot.rotation.z = 0.22;
+        rig.leftLegPivot.rotation.x = 0.28;
+        rig.rightLegPivot.rotation.x = 0.14;
       } else if (pState === 'BELLY_FLOP') {
         pitchX = Math.PI * 0.5;
         hopY = 0.24;
         rollZ = Math.sin(this._time * 28 + i) * 0.14;
+        if (rig.blunderAnimTimer > 0 && rig.blunderType === 'whiff') {
+          // Wild Charlie Brown whiff topple: spin + kick both legs helplessly in the air!
+          const flail = Math.sin(this._time * 36 + i);
+          rollZ += flail * 0.25;
+          spinY += (1.0 - rig.blunderAnimTimer / 0.65) * Math.PI * 0.85;
+          rig.leftLegPivot.rotation.x = 0.45 + flail * 0.72;
+          rig.rightLegPivot.rotation.x = 0.45 - flail * 0.72;
+          rig.leftArmPivot.rotation.set(-1.35 + flail * 0.6, 0, -0.85);
+          rig.rightArmPivot.rotation.set(-1.35 - flail * 0.6, 0, 0.85);
+        } else {
+          rig.leftArmPivot.rotation.set(-1.1, 0, -0.75);
+          rig.rightArmPivot.rotation.set(-1.1, 0, 0.75);
+          rig.leftLegPivot.rotation.x = 0.22;
+          rig.rightLegPivot.rotation.x = 0.12;
+        }
       } else if (pState === 'STUNNED') {
-        pitchX = -0.36;
-        rollZ = Math.sin(this._time * 16 + i) * 0.26;
+        rig.spinePivot.rotation.x = -0.34;
+        rig.spinePivot.rotation.z = Math.sin(this._time * 16 + i) * 0.24;
+        rollZ = Math.sin(this._time * 10 + i) * 0.1;
+        rig.leftArmPivot.rotation.set(0.2, 0, -0.55 + Math.sin(this._time * 14) * 0.18);
+        rig.rightArmPivot.rotation.set(0.2, 0, 0.55 - Math.sin(this._time * 14) * 0.18);
+        rig.leftLegPivot.rotation.z = -0.14;
+        rig.rightLegPivot.rotation.z = 0.14;
       } else if (pState === 'JUKING') {
-        // Sharp sideways body banking lean + rapid step-over blur.
+        // Sharp sideways body banking lean + rapid hip step-over scissor blur.
         const latVel = pvx * Math.cos(rot) - pvz * Math.sin(rot);
         rollZ = Math.abs(latVel) > 0.2
           ? Math.max(-0.52, Math.min(0.52, -latVel * 0.045))
           : Math.sin(this._time * 32 + i) * 0.36;
-        pitchX = 0.26;
+        rig.spinePivot.rotation.x = 0.28;
+        rig.spinePivot.rotation.y = Math.sin(this._time * 30 + i) * 0.28;
         bodyScaleY = 0.94;
         const step = this._time * 36 + i * 2;
-        rig.leftFoot.position.set(-0.22 + Math.sin(step) * 0.2, 0.18 + Math.max(0, Math.cos(step)) * 0.2, Math.cos(step) * 0.34);
-        rig.rightFoot.position.set(0.22 - Math.sin(step) * 0.2, 0.18 + Math.max(0, -Math.cos(step)) * 0.2, -Math.cos(step) * 0.34);
-        rig.leftArm.rotation.z = -0.65;
-        rig.rightArm.rotation.z = 0.65;
+        rig.leftLegPivot.rotation.set(-Math.cos(step) * 0.58, 0, -0.16 + Math.sin(step) * 0.28);
+        rig.rightLegPivot.rotation.set(Math.cos(step) * 0.58, 0, 0.16 - Math.sin(step) * 0.28);
+        rig.leftArmPivot.rotation.set(-0.32, 0, -0.82);
+        rig.rightArmPivot.rotation.set(-0.32, 0, 0.82);
       } else if (pState === 'HURDLING') {
-        // Parabolic hurdle leap (~1.1m peak) with knees tucked to clear sliding defenders.
+        // Parabolic hurdle leap (~1.1m peak) with knees tucked sharply to clear sliding defenders.
         const hFrac = Math.min(1.0, rig.stateTime / 0.48);
         hopY = Number.isFinite(sp.y) && sp.y > 0.1 ? sp.y : Math.max(0, Math.sin(hFrac * Math.PI)) * 1.15;
-        pitchX = 0.26 - hFrac * 0.18;
-        rig.leftFoot.position.set(-0.22, 0.34, 0.28);
-        rig.rightFoot.position.set(0.22, 0.38, 0.12);
-        rig.leftFoot.rotation.x = -0.55;
-        rig.rightFoot.rotation.x = -0.45;
-        rig.leftArm.rotation.set(0.65, 0, -0.45);
-        rig.rightArm.rotation.set(-0.55, 0, 0.45);
+        rig.spinePivot.rotation.x = 0.36 - hFrac * 0.22;
+        rig.leftLegPivot.rotation.set(-1.18, 0, -0.12);
+        rig.rightLegPivot.rotation.set(-0.92, 0, 0.12);
+        rig.leftArmPivot.rotation.set(0.68, 0, -0.58);
+        rig.rightArmPivot.rotation.set(-0.62, 0, 0.58);
       } else if (pState === 'SLIDING') {
-        // Boots-first low horizontal turf slide tackle (right leg extended ahead, skimming turf).
-        hopY = 0.35;
-        pitchX = -1.25;
+        // Boots-first low horizontal turf slide tackle (right leg extended ahead skimming turf).
+        hopY = 0.34;
+        pitchX = -1.2;
         rollZ = Math.sin(this._time * 35 + i) * 0.05;
-        rig.rightFoot.position.set(0.16, -0.22, -0.06);
-        rig.rightFoot.rotation.x = 1.15;
-        rig.leftFoot.position.set(-0.22, 0.08, -0.04);
-        rig.leftFoot.rotation.x = 1.25;
-        rig.leftArm.rotation.set(0.4, 0, -0.85);
-        rig.rightArm.rotation.set(0.2, 0, 0.85);
+        rig.rightLegPivot.rotation.set(-0.22, 0, 0.06);
+        rig.leftLegPivot.rotation.set(-1.05, 0, 0.22);
+        rig.leftArmPivot.rotation.set(0.75, 0, -0.85);
+        rig.rightArmPivot.rotation.set(-0.35, 0, 0.88);
       } else if (pState === 'SLIDE_RECOVER') {
-        // Brief low seated skid recovering smoothly back upright.
+        // Low seated skid recovering smoothly upright.
         const rec = Math.min(1.0, rig.stateTime / 0.38);
         hopY = 0.26 * (1 - rec * 0.65);
         pitchX = -0.78 * (1 - rec * 0.82);
-        rig.leftFoot.position.set(-0.22, 0.18, 0.22 * (1 - rec * 0.5));
-        rig.rightFoot.position.set(0.22, 0.18, 0.28 * (1 - rec * 0.5));
-        rig.leftArm.position.set(-0.5, 0.72, -0.08);
-        rig.rightArm.position.set(0.5, 0.72, -0.08);
-        rig.leftArm.rotation.x = 0.55;
-        rig.rightArm.rotation.x = 0.55;
+        rig.leftLegPivot.rotation.x = -0.68 * (1 - rec * 0.6);
+        rig.rightLegPivot.rotation.x = -0.52 * (1 - rec * 0.6);
+        rig.leftArmPivot.rotation.set(0.65, 0, -0.45);
+        rig.rightArmPivot.rotation.set(0.65, 0, 0.45);
       } else if (pState === 'JOCKEY') {
-        // Compact athletic defensive crouch facing the ball, arms wide.
-        bodyScaleY = 0.84;
-        pitchX = 0.16;
+        // Compact athletic defensive crouch facing the ball, wide legs & low ready arms.
+        bodyScaleY = 0.86;
+        rig.spinePivot.rotation.x = 0.24;
         const shuf = Math.sin(this._time * 14 + i) * Math.min(1, speed / 7);
         hopY = Math.abs(shuf) * 0.05;
-        rig.leftFoot.position.set(-0.32 + shuf * 0.08, 0.14, -0.08 + shuf * 0.1);
-        rig.rightFoot.position.set(0.32 + shuf * 0.08, 0.14, 0.1 - shuf * 0.1);
-        rig.leftArm.position.set(-0.54, 0.9, 0.12);
-        rig.rightArm.position.set(0.54, 0.9, 0.12);
-        rig.leftArm.rotation.set(-0.25, 0, -0.78);
-        rig.rightArm.rotation.set(-0.25, 0, 0.78);
+        rig.leftLegPivot.rotation.set(-0.18 + shuf * 0.26, 0, -0.24);
+        rig.rightLegPivot.rotation.set(-0.18 - shuf * 0.26, 0, 0.24);
+        rig.leftArmPivot.rotation.set(-0.42, 0, -0.86);
+        rig.rightArmPivot.rotation.set(-0.42, 0, 0.86);
       } else {
-        // Snappy arcade running stride & arm swing.
-        const strideRate = Math.min(18, speed * 1.15);
-        rig.stride += safeDt * strideRate;
-        const amp = Math.min(1, speed / 10);
-        rig.leftFoot.position.z = Math.sin(rig.stride) * 0.28 * amp;
-        rig.rightFoot.position.z = -Math.sin(rig.stride) * 0.28 * amp;
-        rig.leftFoot.position.y = 0.14 + Math.max(0, Math.cos(rig.stride)) * 0.1 * amp;
-        rig.rightFoot.position.y = 0.14 + Math.max(0, -Math.cos(rig.stride)) * 0.1 * amp;
-        if (rig.tauntTimer <= 0) {
-          hopY += Math.abs(Math.sin(rig.stride)) * 0.08 * amp;
+        // NORMAL state — expressive layered athletic soccer animations!
+        if (rig.blunderAnimTimer > 0) {
+          const bT = 1.0 - rig.blunderAnimTimer / 0.65;
+          if (rig.blunderType === 'whiff') {
+            // Huge Charlie Brown over-swing missing the ball completely!
+            const swing = Math.sin(Math.min(1, bT * 1.45) * Math.PI * 0.85);
+            rig.rightLegPivot.rotation.x = -2.0 * swing;
+            rig.leftLegPivot.rotation.x = 0.35 * swing;
+            spinY += bT * Math.PI * 2.15;
+            rig.spinePivot.rotation.x = -0.48 * swing;
+            rig.leftArmPivot.rotation.set(-1.75 * swing, 0, -0.95);
+            rig.rightArmPivot.rotation.set(-1.55 * swing, 0, 0.95);
+            hopY += Math.sin(Math.min(1, bT * 1.4) * Math.PI) * 0.52;
+          } else if (rig.blunderType === 'shank') {
+            // Jerks backward windmilling both arms frantically!
+            const recoil = Math.max(0, 1.0 - bT * 0.55);
+            rig.spinePivot.rotation.x = -0.55 * recoil;
+            rig.spinePivot.rotation.z = Math.sin(this._time * 24) * 0.16;
+            rig.leftArmPivot.rotation.set(this._time * 26, 0, -0.82);
+            rig.rightArmPivot.rotation.set(-this._time * 26, 0, 0.82);
+            rig.leftLegPivot.rotation.x = -0.25;
+            rig.rightLegPivot.rotation.x = -0.85 * recoil;
+            hopY += Math.abs(Math.sin(bT * Math.PI * 2)) * 0.16;
+          } else {
+            // 'trickle': awkward knock-kneed crisscrossing stumble forward!
+            const stumble = Math.sin(this._time * 28 + i);
+            rig.spinePivot.rotation.x = 0.38;
+            rig.spinePivot.rotation.z = stumble * 0.18;
+            rig.leftLegPivot.rotation.set(stumble * 0.42, 0, 0.24 + stumble * 0.14);
+            rig.rightLegPivot.rotation.set(-stumble * 0.42, 0, -0.24 - stumble * 0.14);
+            rig.leftArmPivot.rotation.set(-0.6 + stumble * 0.35, 0, -0.78);
+            rig.rightArmPivot.rotation.set(-0.6 - stumble * 0.35, 0, 0.78);
+            hopY += Math.abs(stumble) * 0.08;
+          }
+        } else if (rig.kickAnimTimer > 0) {
+          // Sharp follow-through whip!
+          const kT = 1.0 - rig.kickAnimTimer / 0.3;
+          const whip = Math.sin(Math.min(1, kT * 1.45) * Math.PI) * (1.0 - kT * 0.22);
+          rig.leftLegPivot.rotation.x = -0.35 * whip;
+          rig.rightLegPivot.rotation.x = (rig.kickStyle === 'pass' ? -0.95 : -1.45) * whip;
+          if (rig.kickStyle === 'curler') {
+            rig.rightLegPivot.rotation.y = -0.38 * whip;
+          } else if (rig.kickStyle === 'trivela') {
+            rig.rightLegPivot.rotation.y = 0.44 * whip;
+            rig.spinePivot.rotation.z = -0.24 * whip;
+          }
+          rig.spinePivot.rotation.y = 0.45 * whip;
+          rig.spinePivot.rotation.x = (rig.kickStyle === 'chip' ? -0.18 : 0.26) * whip;
+          rig.leftArmPivot.rotation.set(0.85 * whip, 0, -0.58);
+          rig.rightArmPivot.rotation.set(-0.52 * whip, 0, 0.36);
+          hopY += whip * 0.1;
+        } else if (isChargingShot) {
+          // Dramatic shot charging wind-up tailored per shot type!
+          rig.leftLegPivot.rotation.x = -0.42;
+          rig.rightLegPivot.rotation.x = 0.35 + chargeRatio * 1.15;
+          if (activeShotType === 'curler') {
+            rig.spinePivot.rotation.y = -0.55;
+            rig.spinePivot.rotation.z = -0.16;
+            rig.spinePivot.rotation.x = 0.12 + chargeRatio * 0.12;
+          } else if (activeShotType === 'trivela') {
+            rig.spinePivot.rotation.y = 0.45;
+            rig.spinePivot.rotation.z = 0.24;
+            rig.spinePivot.rotation.x = 0.1 + chargeRatio * 0.1;
+          } else if (activeShotType === 'chip') {
+            rig.spinePivot.rotation.y = -0.22;
+            rig.spinePivot.rotation.x = -0.18 - chargeRatio * 0.14;
+          } else {
+            rig.spinePivot.rotation.y = -0.35;
+            rig.spinePivot.rotation.x = 0.12 + chargeRatio * 0.18;
+          }
+          rig.leftArmPivot.rotation.set(-0.35, 0, -0.84);
+          rig.rightArmPivot.rotation.set(0.42, 0, 0.72);
+          hopY -= 0.05 * chargeRatio;
+        } else if (speed < 0.8) {
+          // Idle: gentle athletic ready bounce, breathing chest pulse, subtle sway & ball glance!
+          const bounce = Math.sin(this._time * 4.5 + i);
+          const breath = Math.sin(this._time * 2.4 + i);
+          rig.spinePivot.position.y = 0.78 + bounce * 0.025;
+          rig.spinePivot.scale.set(1 + breath * 0.02, 1 + breath * 0.025, 1 + breath * 0.02);
+          rig.spinePivot.rotation.z = Math.sin(this._time * 2.0 + i) * 0.032;
+          rig.spinePivot.rotation.x = 0.04;
+          rig.leftLegPivot.rotation.z = -0.06;
+          rig.rightLegPivot.rotation.z = 0.06;
+          rig.leftArmPivot.rotation.set(0.06, 0, -0.18 + breath * 0.03);
+          rig.rightArmPivot.rotation.set(-0.04, 0, 0.18 - breath * 0.03);
+
+          // Head glances naturally toward the ball.
+          const bdx = this._ballPos.x - px;
+          const bdz = this._ballPos.z - pz;
+          if (bdx * bdx + bdz * bdz > 0.25) {
+            let relAng = Math.atan2(bdx, bdz) - rot;
+            while (relAng > Math.PI) relAng -= Math.PI * 2;
+            while (relAng < -Math.PI) relAng += Math.PI * 2;
+            targetHeadYaw = Math.max(-0.55, Math.min(0.55, relAng));
+          }
+        } else {
+          // Full athletic running & sprinting stride!
+          const speedRatio = Math.min(1.3, speed / Math.max(1, this.runSpeed));
+          const strideRate = Math.min(20, 4.5 + speed * 1.15);
+          rig.stridePhase += safeDt * strideRate;
+          const legAmp = Math.min(0.95, speedRatio * 0.78);
+          const armAmp = Math.min(0.85, legAmp * 0.96);
+          const s = Math.sin(rig.stridePhase);
+
+          rig.leftLegPivot.rotation.x = s * legAmp;
+          rig.rightLegPivot.rotation.x = -s * legAmp;
+          rig.spinePivot.rotation.x = 0.1 + Math.min(1.15, speedRatio) * 0.28;
+          rig.spinePivot.rotation.y = -s * 0.18 * Math.min(1.1, speedRatio);
+          rig.leftArmPivot.rotation.x = -s * armAmp;
+          rig.rightArmPivot.rotation.x = s * armAmp;
+          rig.leftArmPivot.rotation.z = -0.16;
+          rig.rightArmPivot.rotation.z = 0.16;
+          if (rig.tauntTimer <= 0) {
+            hopY += Math.abs(s) * 0.14 * Math.min(1.1, speedRatio);
+          }
+          rollZ += rig.smoothRoll;
         }
 
+        // Crisp two-arm shove punch overlay when shoving.
         if (rig.shoveAnim > 0) {
-          rig.shoveAnim = Math.max(0, rig.shoveAnim - safeDt);
           const punch = Math.sin((rig.shoveAnim / 0.26) * Math.PI);
-          rig.leftArm.rotation.x = -Math.PI * 0.48 * punch;
-          rig.rightArm.rotation.x = -Math.PI * 0.48 * punch;
-          rig.leftArm.position.z = 0.05 + punch * 0.42;
-          rig.rightArm.position.z = 0.05 + punch * 0.42;
-        } else {
-          rig.leftArm.rotation.x = -Math.sin(rig.stride) * 0.65 * amp;
-          rig.rightArm.rotation.x = Math.sin(rig.stride) * 0.65 * amp;
-          rig.leftArm.position.z = 0.05;
-          rig.rightArm.position.z = 0.05;
+          rig.spinePivot.rotation.x = Math.max(rig.spinePivot.rotation.x, 0.34 * punch);
+          rig.leftArmPivot.rotation.set(-Math.PI * 0.56 * punch, 0, -0.18);
+          rig.rightArmPivot.rotation.set(-Math.PI * 0.56 * punch, 0, 0.18);
         }
       }
+
+      // Smooth head glance interpolation.
+      rig.headYaw += (targetHeadYaw - rig.headYaw) * (1 - Math.exp(-safeDt * 8));
+      rig.headGroup.rotation.y = rig.headYaw;
 
       rig.root.position.set(px, 0, pz);
       rig.root.rotation.set(0, rot, 0);
@@ -2403,8 +2992,8 @@ export class EntityManager {
         this._jockeyRingMesh.setMatrixAt(jockeyIdx++, this._dummy.matrix);
       }
 
-      // Orbiting stun stars for STUNNED or BELLY_FLOP players.
-      if ((pState === 'STUNNED' || pState === 'BELLY_FLOP') && starIdx + 3 <= MAX_STUN_STARS) {
+      // Orbiting stun stars for STUNNED, BELLY_FLOP, or whiff-blunder players.
+      if ((pState === 'STUNNED' || pState === 'BELLY_FLOP' || (rig.blunderAnimTimer > 0 && rig.blunderType === 'whiff')) && starIdx + 3 <= MAX_STUN_STARS) {
         const starBaseY = (pState === 'BELLY_FLOP' ? 0.95 : topY + 0.25) * baseScale;
         for (let s = 0; s < 3; s++) {
           const ang = this._time * 6.5 + (s / 3) * Math.PI * 2;
@@ -2438,6 +3027,7 @@ export class EntityManager {
         const isLocalCharging = localPlayerId && sp.id === localPlayerId && this._localPreview.shootHeld;
         const chargeSec = isLocalCharging ? this._localPreview.chargeTime : sp.charge;
         const ratio = Math.min(1.0, chargeSec / Math.max(0.1, this.shotChargeTimeSec));
+        const inAwfulEarly = ratio < this.awfulEarlyEnd;
         const inGreen = ratio >= this.greenZoneStart && ratio <= this.greenZoneEnd;
         const isLate = ratio >= this.overchargeThreshold;
         const shotType = isLocalCharging ? this._localPreview.shotType : (sp.shotType || 'power');
@@ -2445,13 +3035,13 @@ export class EntityManager {
         const cScale = (0.95 + ratio * 0.42) * baseScale;
         this.chargeRing.scale.setScalar(cScale);
         this._mats.chargeRing.color.set(
-          isLate
+          (isLate || inAwfulEarly)
             ? '#ff2a2a'
             : isMegaReady
               ? '#ffe600'
               : inGreen
                 ? '#00ff66'
-                : getShotMeta(shotType).color
+                : '#facc15'
         );
       }
 
@@ -2610,11 +3200,21 @@ export class EntityManager {
       const gState = sg.state || 'NORMAL';
       const stamina = Number.isFinite(sg.stamina) ? sg.stamina : this.goalieMaxStamina;
 
+      const latStep = gz - g.prevZ;
+      g.prevZ = gz;
       g.x = gx;
       g.z = gz;
       g.state = gState;
       g.stun = Number.isFinite(sg.stun) ? sg.stun : 0;
       g.stamina = stamina;
+
+      // Reset articulated goalie limb baselines.
+      g.spinePivot.position.set(0, 0.82, 0);
+      g.spinePivot.rotation.set(0, 0, 0);
+      g.leftArmPivot.rotation.set(0, 0, 0);
+      g.rightArmPivot.rotation.set(0, 0, 0);
+      g.leftLegPivot.rotation.set(0, 0, 0);
+      g.rightLegPivot.rotation.set(0, 0, 0);
 
       // Team 0 faces +X (+PI/2), Team 1 faces -X (-PI/2).
       const facing = team === 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
@@ -2623,11 +3223,15 @@ export class EntityManager {
 
       if (gState === 'STUNNED') {
         g.spinAngle += safeDt * 11.0;
-        g.bodyPivot.position.set(0, 0.45, 0);
+        g.bodyPivot.position.set(0, 0.48, 0);
         g.bodyPivot.rotation.set(-Math.PI * 0.5, 0, g.spinAngle);
         g.bodyPivot.scale.setScalar(1.0);
-        g.bodyMat.color.set(this._teamHex(team));
+        g.bodyMat.color.setHex(0xffffff);
         g.bodyMat.emissive.setHex(0x000000);
+        g.leftArmPivot.rotation.set(-0.5, 0, -1.05);
+        g.rightArmPivot.rotation.set(-0.5, 0, 1.05);
+        g.leftLegPivot.rotation.z = -0.22;
+        g.rightLegPivot.rotation.z = 0.22;
 
         if (starIdx + 3 <= MAX_STUN_STARS) {
           for (let s = 0; s < 3; s++) {
@@ -2645,10 +3249,13 @@ export class EntityManager {
         g.bodyPivot.position.set(0, 0, 0);
         g.bodyPivot.rotation.set(0, 0, 0);
         g.bodyPivot.scale.setScalar(pulse);
-        g.bodyMat.color.setHex(0xff1e1e);
-        g.bodyMat.emissive.setHex(0x991111);
-        g.leftGlove.position.y = 1.15 + Math.sin(this._time * 20) * 0.16;
-        g.rightGlove.position.y = 1.15 - Math.sin(this._time * 20) * 0.16;
+        g.bodyMat.color.setHex(0xff5555);
+        g.bodyMat.emissive.setHex(0xaa1111);
+        g.spinePivot.rotation.x = 0.14;
+        g.leftArmPivot.rotation.set(-1.1 + Math.sin(this._time * 24) * 0.45, 0, -0.78);
+        g.rightArmPivot.rotation.set(-1.1 - Math.sin(this._time * 24) * 0.45, 0, 0.78);
+        g.leftLegPivot.rotation.z = -0.18;
+        g.rightLegPivot.rotation.z = 0.18;
 
         if (emitTick) {
           this._spawnParticle(
@@ -2676,15 +3283,23 @@ export class EntityManager {
         // Team 0 faces +X (+PI/2) so positive Z tilt leans toward world +Z; Team 1 faces -X (-PI/2) opposite.
         const diveTilt = (team === 0 ? 1 : -1) * g.diveAnim * 1.12;
         const absDive = Math.abs(g.diveAnim);
-        g.bodyPivot.position.set(0, absDive * 0.56, 0);
+        const latSpeed = safeDt > 0.001 ? Math.abs(latStep / safeDt) : 0;
+        g.shufflePhase += safeDt * Math.min(16, latSpeed * 1.4);
+        const shufAmp = Math.min(0.42, latSpeed * 0.04) * (1 - absDive);
+        const readyBob = Math.sin(this._time * 5.2 + team * 2) * 0.04 * (1 - absDive);
+
+        g.bodyPivot.position.set(0, absDive * 0.58, 0);
         g.bodyPivot.rotation.set(0, 0, diveTilt);
         g.bodyPivot.scale.setScalar(1.0);
-        g.bodyMat.color.set(this._teamHex(team));
+        g.bodyMat.color.setHex(0xffffff);
         g.bodyMat.emissive.setHex(0x000000);
-        const readyBob = Math.sin(this._time * 5.0 + team * 2) * 0.08 * (1 - absDive);
-        const reachY = 0.96 + absDive * 0.62;
-        g.leftGlove.position.y = reachY + readyBob;
-        g.rightGlove.position.y = reachY - readyBob;
+        g.spinePivot.position.y = 0.82 + readyBob;
+        g.spinePivot.rotation.x = 0.14 * (1 - absDive);
+        g.leftLegPivot.rotation.set(-0.08 * (1 - absDive), 0, -0.18 + Math.sin(g.shufflePhase) * shufAmp);
+        g.rightLegPivot.rotation.set(-0.08 * (1 - absDive), 0, 0.18 - Math.sin(g.shufflePhase) * shufAmp);
+        // Poised wide keeper stance, reaching overhead smoothly during lateral dives!
+        g.leftArmPivot.rotation.set(-0.68 - absDive * 1.45, 0, -0.78 - absDive * 0.35 + readyBob * 1.5);
+        g.rightArmPivot.rotation.set(-0.68 - absDive * 1.45, 0, 0.78 + absDive * 0.35 - readyBob * 1.5);
       }
 
       // Redraw goalie stamina sprite only when meaningfully changed.
@@ -2844,8 +3459,10 @@ export class EntityManager {
       const shotType = localHeld ? this._localPreview.shotType : (localSnap?.shotType || 'power');
       const aimZ = localHeld ? this._localPreview.aimZ : (localSnap?.aimZ || 0);
       const isMegaReady = Boolean(localSnap && localSnap.super >= 99.5);
+      const inAwfulEarly = ratio < this.awfulEarlyEnd;
       const inGreen = ratio >= this.greenZoneStart && ratio <= this.greenZoneEnd;
       const isLate = ratio >= this.overchargeThreshold;
+      const inDanger = inAwfulEarly || isLate;
       const pulsePhase = Math.sin(this._time * 24) >= 0 ? 1 : 0;
 
       // Update ground charge ring with zero latency too.
@@ -2853,7 +3470,7 @@ export class EntityManager {
       this.chargeRing.position.set(localRig.x, 0.055, localRig.z);
       this.chargeRing.scale.setScalar((0.95 + ratio * 0.42) * baseScale);
       this._mats.chargeRing.color.set(
-        isLate ? '#ff2a2a' : (isMegaReady && inGreen && shotType === 'power') ? '#ffe600' : inGreen ? '#00ff66' : getShotMeta(shotType).color
+        inDanger ? '#ff2a2a' : (isMegaReady && inGreen && shotType === 'power') ? '#ffe600' : inGreen ? '#00ff66' : '#facc15'
       );
 
       // Position prominent NBA 2K curved arc sprite beside and above shooter.
@@ -2863,13 +3480,14 @@ export class EntityManager {
       this._shotMeterSprite.scale.set(meterScale, meterScale, 1);
 
       const aimBucket = aimZ < -0.18 ? -1 : aimZ > 0.18 ? 1 : 0;
-      const meterSig = `chg|${Math.round(ratio * 100)}|${shotType}|${isMegaReady ? 1 : 0}|${pulsePhase}|${aimBucket}`;
+      const meterSig = `chg|${Math.round(ratio * 100)}|${shotType}|${isMegaReady ? 1 : 0}|${pulsePhase}|${aimBucket}|${this.awfulEarlyEnd}|${this.greenZoneStart}|${this.greenZoneEnd}|${this.overchargeThreshold}`;
       if (meterSig !== this._lastMeterSig) {
         this._lastMeterSig = meterSig;
         drawShotMeter(this._shotMeterCanvas, {
           ratio,
           shotType,
           isMegaReady,
+          awfulEarlyEnd: this.awfulEarlyEnd,
           greenStart: this.greenZoneStart,
           greenEnd: this.greenZoneEnd,
           overcharge: this.overchargeThreshold,
@@ -2942,22 +3560,22 @@ export class EntityManager {
         }
 
         const dotSize = (0.72 + t * 0.45) * greenPulse;
-        this._dummy.position.set(px, py, pz);
+        const jx = inDanger ? Math.sin(this._time * 62 + i * 2.7) * 0.14 : 0;
+        const jy = inDanger ? Math.cos(this._time * 54 + i * 3.1) * 0.1 : 0;
+        const jz = inDanger ? Math.sin(this._time * 58 + i * 1.9) * 0.18 : 0;
+        this._dummy.position.set(px + jx, py + jy, pz + jz);
         this._dummy.rotation.set(0, 0, 0);
         this._dummy.scale.setScalar(dotSize);
         this._dummy.updateMatrix();
         this._previewDotsMesh.setMatrixAt(i, this._dummy.matrix);
 
-        if (isLate) {
-          this._tmpColor.set('#ff2a2a');
+        if (inDanger) {
+          this._tmpColor.set(pulsePhase > 0 ? '#ff2a2a' : '#ff7a7a');
         } else if (inGreen) {
           this._tmpColor.set(isMegaReady && shotType === 'power' && i % 2 === 0 ? '#ffe600' : '#00ff66');
-        } else if (shotType === 'trivela') {
-          this._tmpColor.set(i % 2 === 0 ? meta.color : meta.altColor);
-        } else if (shotType === 'power') {
-          this._tmpColor.set(isMegaReady ? '#ffe600' : '#f8fafc');
         } else {
-          this._tmpColor.set(meta.color);
+          // Early or Late Yellow timing window: amber/yellow warning dots.
+          this._tmpColor.set(i % 2 === 0 ? '#facc15' : '#fde047');
         }
         this._previewDotsMesh.setColorAt(i, this._tmpColor);
       }
@@ -2968,16 +3586,17 @@ export class EntityManager {
 
       // Glowing target ring at the goal line.
       this._goalTargetRing.visible = true;
-      this._goalTargetRing.position.set(goalX, targetY, targetZ);
+      const ringJitZ = inDanger ? Math.sin(this._time * 55) * 0.2 : 0;
+      this._goalTargetRing.position.set(goalX, targetY, targetZ + ringJitZ);
       const ringPulse = (inGreen ? 1.18 + Math.sin(this._time * 28) * 0.16 : 0.95 + Math.sin(this._time * 10) * 0.06);
       this._goalTargetRing.scale.setScalar(ringPulse);
       this._mats.goalTargetRing.color.set(
-        isLate ? '#ff2a2a' : inGreen ? '#00ff66' : (isMegaReady && shotType === 'power' ? '#ffe600' : meta.color)
+        inDanger ? '#ff2a2a' : inGreen ? '#00ff66' : '#facc15'
       );
       return;
     }
 
-    // Post-release flash linger (GREEN! / LATE! / EARLY) — hide preview dots & target ring.
+    // Post-release flash linger (GREEN! / YELLOW / WHIFF! / SHANK! / SCUFFED!) — hide preview dots & target ring.
     this._previewDotsMesh.visible = false;
     this._previewDotsMesh.count = 0;
     this._goalTargetRing.visible = false;
@@ -2985,23 +3604,27 @@ export class EntityManager {
     const fx = localRig ? localRig.x : this._meterFlash.x;
     const fz = localRig ? localRig.z : this._meterFlash.z;
     const elapsed = this._meterFlash.maxTimer - this._meterFlash.timer;
+    const isBlunderMode = this._meterFlash.mode === 'blunder' || this._meterFlash.mode === 'late';
+    const flashPulse = Math.sin(this._time * 28) >= 0 ? 1 : 0;
+    const shakeX = isBlunderMode ? Math.sin(this._time * 68) * 0.12 : 0;
     const pop = elapsed < 0.12
       ? 0.85 + (elapsed / 0.12) * 0.39
       : elapsed < 0.24
         ? 1.24 - ((elapsed - 0.12) / 0.12) * 0.19
         : 1.05;
-    const scale = 2.9 * baseScale * (this._meterFlash.mode === 'green' ? pop : 1.0);
+    const scale = 2.9 * baseScale * (this._meterFlash.mode === 'green' || isBlunderMode ? pop : 1.0);
     this._shotMeterSprite.visible = true;
-    this._shotMeterSprite.position.set(fx + 1.45, 2.35 * baseScale, fz);
+    this._shotMeterSprite.position.set(fx + 1.45 + shakeX, 2.35 * baseScale, fz);
     this._shotMeterSprite.scale.set(scale, scale, 1);
 
-    const flashSig = `flash|${this._meterFlash.mode}|${this._meterFlash.label}|${this._meterFlash.sub}`;
+    const flashSig = `flash|${this._meterFlash.mode}|${this._meterFlash.label}|${this._meterFlash.sub}|${isBlunderMode ? flashPulse : 0}`;
     if (flashSig !== this._lastMeterSig) {
       this._lastMeterSig = flashSig;
       drawShotMeter(this._shotMeterCanvas, {
         ratio: 1,
         shotType: this._meterFlash.shotType,
         isMegaReady: false,
+        awfulEarlyEnd: this.awfulEarlyEnd,
         greenStart: this.greenZoneStart,
         greenEnd: this.greenZoneEnd,
         overcharge: this.overchargeThreshold,
@@ -3009,6 +3632,7 @@ export class EntityManager {
         flashMode: this._meterFlash.mode,
         flashLabel: this._meterFlash.label,
         flashSub: this._meterFlash.sub,
+        pulsePhase: flashPulse,
       });
       this._shotMeterTex.needsUpdate = true;
     }

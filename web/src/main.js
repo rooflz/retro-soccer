@@ -358,6 +358,23 @@ function handleGameEvent(ev) {
       break;
     }
 
+    case 'shot_blunder': {
+      const blunderType = ev.blunderType || 'whiff';
+      audio.play(`blunder_${blunderType}`);
+      const fallbackBanner =
+        blunderType === 'shank' ? 'ROW Z!!' : (blunderType === 'trickle' ? 'SCUFFED IT!!' : 'SWING & A MISS!!');
+      const banner = ev.bannerText || fallbackBanner;
+      const shortBadge =
+        blunderType === 'shank' ? 'SHANK!' : (blunderType === 'trickle' ? 'SCUFFED!' : 'WHIFF!');
+      const isLocalBlunder = ev.playerId === myPlayerId || (!ev.playerId && performance.now() - lastLocalShotReleaseMs < 450);
+      if (isLocalBlunder) {
+        hud.notifyShotFeedback('blunder', shortBadge);
+        scene.triggerShake(0.28);
+      }
+      hud.showBanner(banner, getPlayerName(ev.playerId), 'blunder', 1200);
+      break;
+    }
+
     case 'kick': {
       const shotType = ev.shotType || 'power';
       const quality = ev.quality || '';
@@ -374,12 +391,14 @@ function handleGameEvent(ev) {
       }
       scene.triggerShake(quality === 'green' ? 0.28 : 0.15);
       const isLocalKick = ev.playerId === myPlayerId || (!ev.playerId && performance.now() - lastLocalShotReleaseMs < 450);
-      if (isLocalKick && (quality === 'green' || quality === 'late')) {
-        hud.notifyShotFeedback(
-          quality,
-          shotType,
-          quality === 'green' ? greenBannerForShot(shotType) : 'OVERCHARGED!'
-        );
+      if (isLocalKick) {
+        if (quality === 'green') {
+          hud.notifyShotFeedback('green', shotType, greenBannerForShot(shotType));
+        } else if (quality === 'late') {
+          hud.notifyShotFeedback('blunder', 'LATE!');
+        } else if (quality === 'early' || quality === 'late_yellow') {
+          hud.notifyShotFeedback('yellow', quality === 'late_yellow' ? 'SLIGHT LATE' : 'YELLOW');
+        }
       }
       break;
     }

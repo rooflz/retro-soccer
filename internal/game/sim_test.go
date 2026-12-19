@@ -593,8 +593,8 @@ func TestGreenTimingBonusAndOvercharge(t *testing.T) {
 	if sLate.Ball.Perfect {
 		t.Fatal("overcharged shot must not be marked Perfect")
 	}
-	if ev, ok := hasEvent(lateEvents, protocol.EventKick); !ok || ev.Quality != protocol.QualityLate {
-		t.Fatalf("expected late kick event on overcharge, got ok=%v quality=%q", ok, ev.Quality)
+	if ev, ok := hasEvent(lateEvents, protocol.EventShotBlunder); !ok || ev.Quality != protocol.QualityLate || ev.BlunderType == "" {
+		t.Fatalf("expected late shot_blunder event on overcharge, got ok=%v quality=%q blunderType=%q", ok, ev.Quality, ev.BlunderType)
 	}
 
 	if !(greenSpeed > earlySpeed && greenSpeed > lateSpeed) {
@@ -1084,5 +1084,227 @@ func TestJockeyBeatsJukeAndInterceptsPass(t *testing.T) {
 	pEv, ok := hasEvent(events, protocol.EventIntercept)
 	if !ok || pEv.BannerText != "READ LIKE A BOOK!" {
 		t.Fatalf("expected READ LIKE A BOOK! intercept event on fast pass, got ok=%v ev=%+v", ok, pEv)
+	}
+}
+
+func TestAwfulEarlyAndLateTriggerComedyBlunders(t *testing.T) {
+	// 1. Awful Early (< 0.24) triggers both trickle and whiff blunders and increments ShotBlunders.
+	seenEarlyTypes := map[string]bool{}
+	for attempt := 0; attempt < 2; attempt++ {
+		var events []protocol.EventMsg
+		s := newTestSim(&events)
+		s.Goalies[1] = nil
+		s.Tick = uint64(attempt) // vary pick = (Tick + len(ID) + ShotBlunders) % 2
+		p := s.AddPlayer("p1", "Red", 0, "none")
+		p.X, p.Z, p.Rot = 8, 0, math.Pi/2
+		s.Ball.Owner = p.ID
+		p.Charging = true
+		p.Charge = 0.10 * s.Cfg.DribbleAndShot.ShotChargeTimeSec
+		p.ShotType = protocol.ShotPower
+		s.SetInput(p.ID, protocol.InputMsg{ShootReleased: true, ShotType: protocol.ShotPower, HasAim: true, AimZ: 0})
+		s.Step(testDt)
+
+		ev, ok := hasEvent(events, protocol.EventShotBlunder)
+		if !ok {
+			t.Fatalf("attempt %d: expected shot_blunder event for awful early shot", attempt)
+		}
+		if ev.Quality != protocol.QualityAwfulEarly {
+			t.Fatalf("attempt %d: quality = %q, want %q", attempt, ev.Quality, protocol.QualityAwfulEarly)
+		}
+		if p.Stats.ShotBlunders != 1 {
+			t.Fatalf("attempt %d: expected ShotBlunders=1, got %d", attempt, p.Stats.ShotBlunders)
+		}
+		if _, kicked := hasEvent(events, protocol.EventKick); kicked {
+			t.Fatalf("attempt %d: awful early blunder must not emit EventKick", attempt)
+		}
+		if s.Ball.Owner != "" || p.PickupCooldown < 0.50 {
+			t.Fatalf("attempt %d: expected ball released with pickup cooldown >= 0.50, owner=%q cd=%.2f", attempt, s.Ball.Owner, p.PickupCooldown)
+		}
+		spd := math.Hypot(s.Ball.VX, s.Ball.VZ)
+		switch ev.BlunderType {
+		case protocol.BlunderTrickle:
+			if p.State != protocol.StateSlideRecover || spd > 6.0 {
+				t.Fatalf("early trickle unexpected state=%s spd=%.2f", p.State, spd)
+			}
+		case protocol.BlunderWhiff:
+			if p.State != protocol.StateBellyFlop || spd > 3.5 {
+				t.Fatalf("early whiff unexpected state=%s spd=%.2f", p.State, spd)
+			}
+		default:
+			t.Fatalf("unexpected early blunderType %q", ev.BlunderType)
+		}
+		seenEarlyTypes[ev.BlunderType] = true
+	}
+	if !seenEarlyTypes[protocol.BlunderTrickle] || !seenEarlyTypes[protocol.BlunderWhiff] {
+		t.Fatalf("expected both trickle and whiff early blunders, got %+v", seenEarlyTypes)
+	}
+
+	// Warmup blunders must not increment ShotBlunders.
+	var warmEvents []protocol.EventMsg
+	sWarm := newTestSim(&warmEvents)
+	sWarm.Phase = protocol.PhaseWarmup
+	pWarm := sWarm.AddPlayer("p1", "Red", 0, "none")
+	pWarm.X, pWarm.Z, pWarm.Rot = 8, 0, math.Pi/2
+	sWarm.Ball.Owner = pWarm.ID
+	pWarm.Charging = true
+	pWarm.Charge = 0.08 * sWarm.Cfg.DribbleAndShot.ShotChargeTimeSec
+	pWarm.ShotType = protocol.ShotPower
+	sWarm.SetInput(pWarm.ID, protocol.InputMsg{ShootReleased: true, ShotType: protocol.ShotPower, HasAim: true, AimZ: 0})
+	sWarm.Step(testDt)
+	if pWarm.Stats.ShotBlunders != 0 {
+		t.Fatalf("expected ShotBlunders=0 in WARMUP, got %d", pWarm.Stats.ShotBlunders)
+	}
+
+	// 2. Awful Late (>= 0.94) triggers whiff, shank, and trickle comedy fails.
+	seenLateTypes := map[string]bool{}
+	for attempt := 0; attempt < 3; attempt++ {
+		var events []protocol.EventMsg
+		s := newTestSim(&events)
+		s.Goalies[1] = nil
+		s.Tick = uint64(attempt) // vary pick = (Tick + len(ID) + ShotBlunders) % 3
+		p := s.AddPlayer("p1", "Red", 0, "none")
+		p.X, p.Z, p.Rot = 8, 0, math.Pi/2
+		s.Ball.Owner = p.ID
+		p.Charging = true
+		p.Charge = 0.98 * s.Cfg.DribbleAndShot.ShotChargeTimeSec
+		p.ShotType = protocol.ShotPower
+		s.SetInput(p.ID, protocol.InputMsg{ShootReleased: true, ShotType: protocol.ShotPower, HasAim: true, AimZ: 0})
+		s.Step(testDt)
+
+		ev, ok := hasEvent(events, protocol.EventShotBlunder)
+		if !ok {
+			t.Fatalf("attempt %d: expected shot_blunder event for awful late shot", attempt)
+		}
+		if ev.Quality != protocol.QualityLate {
+			t.Fatalf("attempt %d: quality = %q, want %q", attempt, ev.Quality, protocol.QualityLate)
+		}
+		if p.Stats.ShotBlunders != 1 {
+			t.Fatalf("attempt %d: expected ShotBlunders=1, got %d", attempt, p.Stats.ShotBlunders)
+		}
+		spd := math.Hypot(s.Ball.VX, s.Ball.VZ)
+		switch ev.BlunderType {
+		case protocol.BlunderWhiff:
+			if p.State != protocol.StateBellyFlop || spd > 3.0 {
+				t.Fatalf("late whiff unexpected state=%s spd=%.2f", p.State, spd)
+			}
+		case protocol.BlunderShank:
+			if p.State != protocol.StateSlideRecover || p.VX >= 0 {
+				t.Fatalf("late shank expected backward recoil in SLIDE_RECOVER, got state=%s vx=%.2f", p.State, p.VX)
+			}
+			// Ball must fly ~42 deg off-target and rocket upward (VY ~ 19.5 before 1 tick of gravity).
+			angleDeg := math.Abs(math.Atan2(s.Ball.VZ, s.Ball.VX) * 180.0 / math.Pi)
+			if angleDeg < 35.0 || s.Ball.VY < 17.0 || spd < 18.0 || spd > 21.0 {
+				t.Fatalf("late shank trajectory wrong: angleDeg=%.1f spd=%.2f vy=%.2f", angleDeg, spd, s.Ball.VY)
+			}
+		case protocol.BlunderTrickle:
+			if p.State != protocol.StateSlideRecover || spd > 5.5 {
+				t.Fatalf("late trickle unexpected state=%s spd=%.2f", p.State, spd)
+			}
+		default:
+			t.Fatalf("unexpected late blunderType %q", ev.BlunderType)
+		}
+		seenLateTypes[ev.BlunderType] = true
+	}
+	if !seenLateTypes[protocol.BlunderWhiff] || !seenLateTypes[protocol.BlunderShank] || !seenLateTypes[protocol.BlunderTrickle] {
+		t.Fatalf("expected all 3 late blunder types (whiff, shank, trickle), got %+v", seenLateTypes)
+	}
+
+	// 3. Mega Shot still fires in [0.60, 0.96] (even at 0.95 >= overchargeThreshold 0.94),
+	// whereas holding past 0.96 (0.98) blunders without wasting Super.
+	var megaEvents []protocol.EventMsg
+	sMega := newTestSim(&megaEvents)
+	pM := sMega.AddPlayer("p1", "Red", 0, "none")
+	pM.X, pM.Z, pM.Rot = 4, 0, math.Pi/2
+	pM.Super = 100.0
+	sMega.Ball.Owner = pM.ID
+	pM.Charging = true
+	pM.Charge = 0.95 * sMega.Cfg.DribbleAndShot.ShotChargeTimeSec
+	pM.ShotType = protocol.ShotPower
+	sMega.SetInput(pM.ID, protocol.InputMsg{ShootReleased: true, ShotType: protocol.ShotPower, HasAim: true, AimZ: 0})
+	sMega.Step(testDt)
+	if _, ok := hasEvent(megaEvents, protocol.EventMegaShot); !ok || !sMega.Ball.Mega || pM.Super != 0 {
+		t.Fatalf("expected Mega Shot to fire at normCharge=0.95, mega=%v super=%.1f", sMega.Ball.Mega, pM.Super)
+	}
+
+	var lateMegaEvents []protocol.EventMsg
+	sLateMega := newTestSim(&lateMegaEvents)
+	pLM := sLateMega.AddPlayer("p1", "Red", 0, "none")
+	pLM.X, pLM.Z, pLM.Rot = 4, 0, math.Pi/2
+	pLM.Super = 100.0
+	sLateMega.Ball.Owner = pLM.ID
+	pLM.Charging = true
+	pLM.Charge = 0.98 * sLateMega.Cfg.DribbleAndShot.ShotChargeTimeSec
+	pLM.ShotType = protocol.ShotPower
+	sLateMega.SetInput(pLM.ID, protocol.InputMsg{ShootReleased: true, ShotType: protocol.ShotPower, HasAim: true, AimZ: 0})
+	sLateMega.Step(testDt)
+	if _, ok := hasEvent(lateMegaEvents, protocol.EventShotBlunder); !ok || pLM.Super != 100.0 {
+		t.Fatalf("expected overcooked shot (>0.96) to blunder without wasting Super, super=%.1f", pLM.Super)
+	}
+}
+
+func TestYellowTimingHasLowerPowerCurveAndScatter(t *testing.T) {
+	shootAtNorm := func(norm float64, shotType string, aimZ float64) (*Sim, []protocol.EventMsg) {
+		var events []protocol.EventMsg
+		s := newTestSim(&events)
+		s.Goalies[1] = nil
+		s.Tick = 10
+		p := s.AddPlayer("p1", "Red", 0, "none")
+		p.X, p.Z, p.Rot = 0, 0, math.Pi/2
+		s.Ball.Owner = p.ID
+		p.Charging = true
+		p.Charge = norm * s.Cfg.DribbleAndShot.ShotChargeTimeSec
+		p.ShotType = shotType
+		s.SetInput(p.ID, protocol.InputMsg{ShootReleased: true, ShotType: shotType, HasAim: true, AimZ: aimZ})
+		s.Step(testDt)
+		return s, events
+	}
+
+	// Power shots: compare Early Yellow (0.45), Green (0.75), Late Yellow (0.91).
+	sEarly, evEarly := shootAtNorm(0.45, protocol.ShotPower, 0.0)
+	sGreen, evGreen := shootAtNorm(0.75, protocol.ShotPower, 0.0)
+	sLateY, evLateY := shootAtNorm(0.91, protocol.ShotPower, 0.0)
+
+	if ev, ok := hasEvent(evEarly, protocol.EventKick); !ok || ev.Quality != protocol.QualityEarly {
+		t.Fatalf("expected EventKick(early) at 0.45, got ok=%v quality=%q", ok, ev.Quality)
+	}
+	if ev, ok := hasEvent(evGreen, protocol.EventKick); !ok || ev.Quality != protocol.QualityGreen {
+		t.Fatalf("expected EventKick(green) at 0.75, got ok=%v quality=%q", ok, ev.Quality)
+	}
+	if ev, ok := hasEvent(evLateY, protocol.EventKick); !ok || ev.Quality != protocol.QualityLateYellow {
+		t.Fatalf("expected EventKick(late_yellow) at 0.91, got ok=%v quality=%q", ok, ev.Quality)
+	}
+
+	earlySpd := math.Hypot(sEarly.Ball.VX, sEarly.Ball.VZ)
+	greenSpd := math.Hypot(sGreen.Ball.VX, sGreen.Ball.VZ)
+	lateYSpd := math.Hypot(sLateY.Ball.VX, sLateY.Ball.VZ)
+	if !(earlySpd < greenSpd && lateYSpd < greenSpd) {
+		t.Fatalf("expected yellow speeds (early=%.2f lateY=%.2f) < greenSpeed (%.2f)", earlySpd, lateYSpd, greenSpd)
+	}
+
+	// Green straight shot (aimZ=0) has pinpoint zero scatter; yellow shots scatter laterally.
+	if math.Abs(sGreen.Ball.VZ) > 0.05 {
+		t.Fatalf("expected pinpoint green power shot (VZ ~ 0), got VZ=%.3f", sGreen.Ball.VZ)
+	}
+	if math.Abs(sEarly.Ball.VZ) < 0.35 {
+		t.Fatalf("expected nonzero scatter on early yellow power shot, got VZ=%.3f", sEarly.Ball.VZ)
+	}
+	if math.Abs(sLateY.Ball.VZ) < 0.35 {
+		t.Fatalf("expected nonzero scatter on late yellow power shot, got VZ=%.3f", sLateY.Ball.VZ)
+	}
+
+	// Curler spin: Yellow (0.45 and 0.91) has lower SpinY magnitude than Green (0.75).
+	sCurlE, _ := shootAtNorm(0.45, protocol.ShotCurler, 0.8)
+	sCurlG, _ := shootAtNorm(0.75, protocol.ShotCurler, 0.8)
+	sCurlL, _ := shootAtNorm(0.91, protocol.ShotCurler, 0.8)
+	if !(math.Abs(sCurlE.Ball.SpinY) < math.Abs(sCurlG.Ball.SpinY) && math.Abs(sCurlL.Ball.SpinY) < math.Abs(sCurlG.Ball.SpinY)) {
+		t.Fatalf("expected yellow curler spin (early=%.2f lateY=%.2f) < green (%.2f)",
+			math.Abs(sCurlE.Ball.SpinY), math.Abs(sCurlL.Ball.SpinY), math.Abs(sCurlG.Ball.SpinY))
+	}
+
+	// Chip arc: Yellow chip launches shallower (lower VY) than Green chip.
+	sChipE, _ := shootAtNorm(0.45, protocol.ShotChip, 0.0)
+	sChipG, _ := shootAtNorm(0.75, protocol.ShotChip, 0.0)
+	if sChipE.Ball.VY >= sChipG.Ball.VY {
+		t.Fatalf("expected yellow chip VY (%.2f) < green chip VY (%.2f)", sChipE.Ball.VY, sChipG.Ball.VY)
 	}
 }
