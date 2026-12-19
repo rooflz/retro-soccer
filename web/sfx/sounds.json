@@ -1,0 +1,159 @@
+{
+  "events": {
+    "shove_hit": {
+      "file": "shove_hit.mp3",
+      "volume": 0.85,
+      "synth": { "type": "bonk", "freq": 210, "endFreq": 85, "duration": 0.16, "gain": 0.55 }
+    },
+    "dive_whiff": {
+      "file": "dive_whiff.mp3",
+      "volume": 0.8,
+      "synth": { "type": "slide_whistle", "freq": 680, "endFreq": 140, "duration": 0.38, "gain": 0.4 }
+    },
+    "bowling_strike": {
+      "file": "bowling_strike.mp3",
+      "volume": 0.9,
+      "synth": { "type": "strike", "freq": 880, "endFreq": 220, "duration": 0.34, "gain": 0.55 }
+    },
+    "goal_scored": {
+      "file": "goal_scored.mp3",
+      "volume": 0.95,
+      "synth": { "type": "airhorn", "freq": 370, "endFreq": 365, "duration": 0.9, "gain": 0.5 }
+    },
+    "late_hit": {
+      "file": "late_hit.mp3",
+      "volume": 0.85,
+      "synth": { "type": "whistle", "freq": 2650, "endFreq": 2950, "duration": 0.42, "gain": 0.38 }
+    },
+    "goalie_blasted": {
+      "file": "goalie_blasted.mp3",
+      "volume": 0.9,
+      "synth": { "type": "crash", "freq": 150, "endFreq": 45, "duration": 0.45, "gain": 0.6 }
+    },
+    "keeper_revenge": {
+      "file": "keeper_revenge.mp3",
+      "volume": 0.95,
+      "synth": { "type": "revenge", "freq": 120, "endFreq": 52, "duration": 0.5, "gain": 0.65 }
+    },
+    "on_fire": {
+      "file": "on_fire.mp3",
+      "volume": 0.9,
+      "synth": { "type": "ignite", "freq": 280, "endFreq": 920, "duration": 0.55, "gain": 0.45 }
+    },
+    "mega_shot": {
+      "file": "mega_shot.mp3",
+      "volume": 1.0,
+      "synth": { "type": "thunder", "freq": 110, "endFreq": 32, "duration": 0.65, "gain": 0.7 }
+    },
+    "taunt": {
+      "file": "taunt.mp3",
+      "volume": 0.8,
+      "synth": { "type": "horn", "freq": 520, "endFreq": 660, "duration": 0.28, "gain": 0.42 }
+    },
+    "kick": {
+      "file": "kick.mp3",
+      "volume": 0.75,
+      "synth": { "type": "thump", "freq": 180, "endFreq": 60, "duration": 0.11, "gain": 0.45 }
+    },
+    "pass": {
+      "file": "pass.mp3",
+      "volume": 0.65,
+      "synth": { "type": "thump", "freq": 260, "endFreq": 110, "duration": 0.08, "gain": 0.32 }
+    },
+    "bounce": {
+      "file": "bounce.mp3",
+      "volume": 0.55,
+      "synth": { "type": "bounce", "freq": 320, "endFreq": 180, "duration": 0.07, "gain": 0.25 }
+    },
+    "whistle": {
+      "file": "whistle.mp3",
+      "volume": 0.75,
+      "synth": { "type": "whistle", "freq": 2800, "endFreq": 2700, "duration": 0.32, "gain": 0.32 }
+    },
+    "countdown_beep": {
+      "file": "countdown_beep.mp3",
+      "volume": 0.7,
+      "synth": { "type": "beep", "freq": 523.25, "endFreq": 523.25, "duration": 0.14, "gain": 0.35 }
+    },
+    "countdown_go": {
+      "file": "countdown_go.mp3",
+      "volume": 0.85,
+      "synth": { "type": "beep", "freq": 1046.5, "endFreq": 1046.5, "duration": 0.28, "gain": 0.45 }
+    },
+    "boss_mode": {
+      "file": "boss_mode.mp3",
+      "volume": 0.95,
+      "synth": { "type": "fanfare", "freq": 220, "endFreq": 440, "duration": 0.7, "gain": 0.5 }
+    },
+    "perfect_shot": {
+      "file": "perfect_shot.mp3",
+      "volume": 0.95,
+      "synth": { "type": "green_chime", "freq": 1046.5, "endFreq": 2093.0, "duration": 0.62, "gain": 0.58 }
+    },
+    "shot_curler": {
+      "file": "shot_curler.mp3",
+      "volume": 0.85,
+      "synth": { "type": "curler_whip", "freq": 240, "endFreq": 92, "duration": 0.24, "gain": 0.52 }
+    },
+    "shot_trivela": {
+      "file": "shot_trivela.mp3",
+      "volume": 0.88,
+      "synth": { "type": "trivela_whip", "freq": 420, "endFreq": 1480, "duration": 0.25, "gain": 0.54 }
+    },
+    "shot_chip": {
+      "file": "shot_chip.mp3",
+      "volume": 0.82,
+      "synth": { "type": "chip_pop", "freq": 250, "endFreq": 620, "duration": 0.18, "gain": 0.46 }
+    },
+    "shot_late": {
+      "file": "shot_late.mp3",
+      "volume": 0.75,
+      "synth": { "type": "late_thud", "freq": 135, "endFreq": 58, "duration": 0.16, "gain": 0.48 }
+    },
+    "goalie_save": {
+      "file": "goalie_save.mp3",
+      "volume": 0.9,
+      "synth": { "type": "glove_save", "freq": 195, "endFreq": 68, "duration": 0.22, "gain": 0.6 }
+    },
+    "banger_goal": {
+      "file": "banger_goal.mp3",
+      "volume": 1.0,
+      "synth": { "type": "banger", "freq": 261.63, "endFreq": 523.25, "duration": 1.15, "gain": 0.72 }
+    },
+    "post_hit": {
+      "file": "post_hit.mp3",
+      "volume": 0.92,
+      "synth": { "type": "post_clang", "freq": 620, "endFreq": 1340, "duration": 0.48, "gain": 0.68 }
+    },
+    "juke": {
+      "file": "juke.mp3",
+      "volume": 0.82,
+      "synth": { "type": "whoosh", "freq": 1950, "endFreq": 2650, "duration": 0.16, "gain": 0.46 }
+    },
+    "ankle_breaker": {
+      "file": "ankle_breaker.mp3",
+      "volume": 0.96,
+      "synth": { "type": "crowd_ooh", "freq": 420, "endFreq": 290, "duration": 0.72, "gain": 0.65 }
+    },
+    "rainbow_flick": {
+      "file": "rainbow_flick.mp3",
+      "volume": 0.88,
+      "synth": { "type": "rainbow", "freq": 523.25, "endFreq": 1567.98, "duration": 0.42, "gain": 0.48 }
+    },
+    "slide_tackle": {
+      "file": "slide_tackle.mp3",
+      "volume": 0.85,
+      "synth": { "type": "turf_slide", "freq": 1400, "endFreq": 420, "duration": 0.34, "gain": 0.52 }
+    },
+    "clutch_block": {
+      "file": "clutch_block.mp3",
+      "volume": 0.92,
+      "synth": { "type": "block", "freq": 180, "endFreq": 55, "duration": 0.34, "gain": 0.62 }
+    },
+    "intercept": {
+      "file": "intercept.mp3",
+      "volume": 0.85,
+      "synth": { "type": "intercept", "freq": 360, "endFreq": 1320, "duration": 0.18, "gain": 0.48 }
+    }
+  }
+}

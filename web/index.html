@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="robots" content="noindex, nofollow">
+  <title>CAGE JAM — Arcade 3D Soccer</title>
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <!-- Full-screen 3D arena canvas -->
+  <div id="game-container" aria-label="Cage Jam 3D Arena"></div>
+
+  <!-- GPU-composited screen flash for Banger goals & Mega shots -->
+  <div id="screen-flash" class="screen-flash" aria-hidden="true"></div>
+
+  <!-- Always-visible corner telemetry & mute button -->
+  <div id="stats-bar">
+    <span id="fps-counter" class="stat-pill">-- FPS</span>
+    <span id="drawcalls-counter" class="stat-pill">-- DC</span>
+    <button id="btn-mute" class="stat-pill mute-btn" type="button" title="Toggle Sound (M)">[M] SFX ON</button>
+  </div>
+
+  <!-- Live In-Game HUD -->
+  <div id="hud" class="hidden">
+    <!-- Top center scoreboard -->
+    <div id="scoreboard-wrap">
+      <div id="scoreboard">
+        <div class="score-team score-red">
+          <span class="team-tag">RED</span>
+          <span id="score-red" class="score-num">0</span>
+        </div>
+        <div class="clock-box">
+          <span id="phase-badge" class="phase-label">WARMUP</span>
+          <span id="match-clock" class="clock-num">--:--</span>
+        </div>
+        <div class="score-team score-blue">
+          <span id="score-blue" class="score-num">0</span>
+          <span class="team-tag">BLUE</span>
+        </div>
+      </div>
+      <div id="hud-pills">
+        <span id="room-pill" class="hud-pill room-pill">CODE: ----</span>
+        <span id="mutator-pill" class="hud-pill mutator-pill">CLASSIC CAGE</span>
+        <span id="boss-badge" class="hud-pill boss-pill hidden">👑 BOSS MODE</span>
+      </div>
+    </div>
+
+    <!-- Bottom center local player gauges -->
+    <div id="hud-meters">
+      <div id="charge-wrap" class="charge-wrap hidden">
+        <div class="meter-head">
+          <span class="charge-head-left">
+            <span id="charge-type-badge" class="shot-badge type-power">POWER</span>
+            <span id="charge-label">RELEASE IN GREEN</span>
+          </span>
+          <span id="charge-pct">0%</span>
+        </div>
+        <div class="meter-track charge-track">
+          <div id="charge-green-band" class="charge-zone-green" title="Green sweet spot"></div>
+          <div id="charge-late-band" class="charge-zone-late" title="Overcharge zone"></div>
+          <div id="charge-fill" class="meter-fill charge-fill"></div>
+          <div id="charge-needle" class="charge-needle"></div>
+        </div>
+      </div>
+
+      <div class="meter-row">
+        <div class="meter-card">
+          <div class="meter-head">
+            <span>TURBO</span>
+            <span id="turbo-value">100</span>
+          </div>
+          <div class="meter-track">
+            <div id="turbo-fill" class="meter-fill turbo-fill"></div>
+          </div>
+        </div>
+
+        <div id="super-card" class="meter-card">
+          <div class="meter-head">
+            <span id="super-label">SUPER</span>
+            <span id="super-value">0%</span>
+          </div>
+          <div class="meter-track">
+            <div id="super-fill" class="meter-fill super-fill"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Bottom right subtle controls cheat-sheet -->
+    <div id="hud-controls">
+      <div class="ctrl-line"><span class="ctrl-tag ctrl-offense">ON BALL:</span> <kbd>Space</kbd> Power · <kbd>Shift+Space</kbd> Curl · <kbd>C</kbd> Trivela · <kbd>R</kbd> Chip · <kbd>F</kbd> Juke · <kbd>V</kbd> Flick · <kbd>E</kbd> Pass</div>
+      <div class="ctrl-line"><span class="ctrl-tag ctrl-defense">OFF BALL:</span> <kbd>Space</kbd> Shove · <kbd>Shift+Space</kbd> Dive · <kbd>C</kbd> Slide · <kbd>R</kbd> Jockey · <kbd>Q</kbd> Taunt · <kbd>M</kbd> Mute</div>
+    </div>
+
+    <!-- Center comic event banner & countdown -->
+    <div id="banner-layer" aria-live="polite">
+      <div id="countdown-display" class="countdown-display hidden">3</div>
+      <div id="event-banner-wrap" class="event-banner-wrap hidden">
+        <div id="event-banner" class="event-banner">BOOMSHAKALAKA!</div>
+        <div id="event-subtext" class="event-subtext hidden"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Warmup Lobby Drawer Toggle (top-right, non-blocking) -->
+  <button id="lobby-toggle" class="lobby-toggle hidden" type="button">
+    LOBBY <kbd>TAB</kbd>
+  </button>
+
+  <!-- Playable Warmup Lobby Drawer (never blocks pitch driving) -->
+  <aside id="lobby-drawer" class="lobby-drawer hidden" aria-label="Warmup Lobby">
+    <div class="lobby-header">
+      <div class="room-code-box">
+        <span class="room-code-label">ROOM</span>
+        <span id="lobby-room-code" class="room-code-badge">----</span>
+      </div>
+      <div class="lobby-header-actions">
+        <button id="btn-copy-link" class="mini-btn" type="button">Copy Link</button>
+        <button id="btn-close-lobby" class="mini-btn icon-btn" type="button" title="Collapse (TAB)">×</button>
+      </div>
+    </div>
+
+    <div class="lobby-section">
+      <div class="section-label">PLAYERS <span id="lobby-count">(0/4)</span></div>
+      <div id="lobby-players" class="player-list"></div>
+    </div>
+
+    <div class="lobby-section">
+      <div class="section-label">TEAM</div>
+      <div class="team-toggle-row">
+        <button id="lobby-team-red" class="team-btn team-btn-red" type="button">RED</button>
+        <button id="lobby-team-blue" class="team-btn team-btn-blue" type="button">BLUE</button>
+      </div>
+    </div>
+
+    <div class="lobby-section">
+      <div class="section-label">HAT</div>
+      <div id="lobby-hats" class="hat-grid compact"></div>
+    </div>
+
+    <div class="lobby-section">
+      <div class="section-label">MUTATOR</div>
+      <select id="lobby-mutator-select" class="arcade-select" aria-label="Mutator"></select>
+      <div id="lobby-mutator-desc" class="mutator-desc"></div>
+    </div>
+
+    <div class="lobby-section lobby-toggles">
+      <button id="btn-boss-toggle" class="toggle-btn" type="button">👑 BOSS MODE (2v1): ON</button>
+      <button id="btn-ready" class="toggle-btn ready-btn" type="button">READY UP</button>
+    </div>
+
+    <button id="btn-start-match" class="arcade-btn start-btn" type="button">START MATCH</button>
+    <div id="lobby-hint" class="lobby-hint">Drive around while waiting — Space shoves!</div>
+  </aside>
+
+  <!-- Join / Entry Modal (over live 3D arena) -->
+  <div id="join-overlay" class="overlay hidden">
+    <div class="arcade-card join-card">
+      <div class="logo-block">
+        <h1 class="game-logo">CAGE JAM</h1>
+        <div class="game-tagline">LOW-POLY 3D ARCADE SOCCER</div>
+      </div>
+
+      <div class="form-group">
+        <label for="join-name" class="field-label">NICKNAME</label>
+        <div class="inline-row">
+          <input id="join-name" class="arcade-input" type="text" maxlength="10" autocomplete="off" spellcheck="false" placeholder="PlayerName">
+          <button id="btn-random-name" class="arcade-btn secondary-btn icon-wide" type="button" title="Random Name">🎲</button>
+        </div>
+      </div>
+
+      <div class="form-group">
+        <div class="field-label">PICK YOUR HAT</div>
+        <div id="join-hats" class="hat-grid"></div>
+      </div>
+
+      <div class="form-group">
+        <div class="field-label">TEAM PREFERENCE</div>
+        <div id="join-team-pref" class="segmented-row">
+          <button class="seg-btn active" data-team="-1" type="button">Auto</button>
+          <button class="seg-btn seg-red" data-team="0" type="button">Red</button>
+          <button class="seg-btn seg-blue" data-team="1" type="button">Blue</button>
+        </div>
+      </div>
+
+      <div class="join-actions">
+        <button id="btn-create-room" class="arcade-btn primary-btn" type="button">CREATE ROOM</button>
+        <div class="join-divider"><span>OR JOIN</span></div>
+        <div class="inline-row">
+          <input id="join-room-code" class="arcade-input code-input" type="text" maxlength="4" autocomplete="off" spellcheck="false" placeholder="ABCD" aria-label="Room Code">
+          <button id="btn-join-room" class="arcade-btn accent-btn" type="button">JOIN ROOM</button>
+        </div>
+      </div>
+
+      <div id="join-error" class="form-error hidden" role="alert"></div>
+    </div>
+  </div>
+
+  <!-- Post-Match Superlatives Modal -->
+  <div id="postmatch-overlay" class="overlay hidden">
+    <div class="arcade-card postmatch-card">
+      <div class="postmatch-header">
+        <div id="postmatch-winner" class="winner-headline">RED TEAM WINS!</div>
+        <div id="postmatch-score" class="final-score">
+          <span class="red-text">0</span>
+          <span class="dash">–</span>
+          <span class="blue-text">0</span>
+        </div>
+        <div id="postmatch-mutator" class="hud-pill mutator-pill">CLASSIC CAGE</div>
+      </div>
+
+      <div id="postmatch-awards" class="awards-grid"></div>
+
+      <div class="postmatch-actions">
+        <button id="btn-rematch" class="arcade-btn primary-btn" type="button">REMATCH</button>
+        <button id="btn-roulette" class="arcade-btn gold-btn" type="button">🎲 CHAOS ROULETTE</button>
+        <button id="btn-back-lobby" class="arcade-btn secondary-btn" type="button">BACK TO LOBBY</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Passphrase Auth Gate Overlay -->
+  <div id="auth-overlay" class="overlay auth-overlay hidden">
+    <div class="arcade-card auth-card">
+      <h1 class="game-logo">CAGE JAM</h1>
+      <p class="auth-sub">Enter the secret passphrase to unlock the cage.</p>
+      <form id="auth-form" autocomplete="off">
+        <input id="auth-passphrase" class="arcade-input auth-input" type="password" placeholder="Passphrase" aria-label="Passphrase" required>
+        <button id="btn-auth-submit" class="arcade-btn primary-btn full-btn" type="submit">UNLOCK CAGE</button>
+      </form>
+      <div id="auth-error" class="form-error hidden" role="alert"></div>
+    </div>
+  </div>
+
+  <!-- Global Toast -->
+  <div id="toast" class="toast hidden" role="status"></div>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
