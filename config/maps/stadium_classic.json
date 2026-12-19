@@ -1,0 +1,38 @@
+{
+  "id": "stadium_classic",
+  "name": "Classic Ragdoll Stadium",
+  "description": "Expansive 180m x 112m open-air stadium with high rebound glass, floodlights, and grandstands.",
+  "theme": "stadium",
+  "pitch": {
+    "halfLength": 90.0,
+    "halfWidth": 56.0,
+    "cornerBevel": 5.0,
+    "goalHalfWidth": 8.0,
+    "goalHeight": 6.0,
+    "goalDepth": 5.0,
+    "wallBounce": 0.78,
+    "wallHeight": 6.0,
+    "hasRoof": false
+  },
+  "physics": {
+    "gravityMult": 1.0,
+    "frictionMult": 1.0,
+    "ballBounceMult": 1.0
+  },
+  "obstacles": [],
+  "spawnPoints": {
+    "team0": [[-18.0, 0.0], [-36.0, -18.0], [-36.0, 18.0], [-56.0, 0.0]],
+    "team1": [[18.0, 0.0], [36.0, 18.0], [36.0, -18.0], [56.0, 0.0]]
+  },
+  "visuals": {
+    "skyHex": "#4fa8f5",
+    "fogHex": "#7cc0fa",
+    "turfHex": "#2e964b",
+    "stripeHex": "#268240",
+    "apronHex": "#1c2836",
+    "railHex": "#ffffff",
+    "ambientIntensity": 0.95,
+    "sunColorHex": "#fff6dc",
+    "sunIntensity": 1.15
+  }
+}

@@ -41,10 +41,42 @@
       </div>
       <div id="hud-pills">
         <span id="room-pill" class="hud-pill room-pill">CODE: ----</span>
+        <span id="map-pill" class="hud-pill map-pill">CLASSIC CAGE</span>
         <span id="mutator-pill" class="hud-pill mutator-pill">CLASSIC CAGE</span>
         <span id="boss-badge" class="hud-pill boss-pill hidden">👑 BOSS MODE</span>
       </div>
     </div>
+
+    <!-- Center Aim Crosshair & Curve Spin Indicators -->
+    <div id="crosshair" class="crosshair hidden" aria-hidden="true">
+      <div class="crosshair-main">
+        <span id="curve-left-ind" class="curve-ind curve-left">
+          <span class="curve-key">Q</span>
+          <span class="curve-chevrons" aria-hidden="true">
+            <span class="curve-chev">‹</span><span class="curve-chev">‹</span><span class="curve-chev">‹</span><span class="curve-chev">‹</span><span class="curve-chev">‹</span>
+          </span>
+        </span>
+        <div class="crosshair-reticle">
+          <span class="ch-tick ch-top"></span>
+          <span class="ch-tick ch-bottom"></span>
+          <span class="ch-tick ch-left"></span>
+          <span class="ch-tick ch-right"></span>
+          <span class="ch-dot"></span>
+        </div>
+        <span id="curve-right-ind" class="curve-ind curve-right">
+          <span class="curve-chevrons" aria-hidden="true">
+            <span class="curve-chev">›</span><span class="curve-chev">›</span><span class="curve-chev">›</span><span class="curve-chev">›</span><span class="curve-chev">›</span>
+          </span>
+          <span class="curve-key">E</span>
+        </span>
+      </div>
+      <div id="crosshair-power" class="crosshair-power hidden">
+        <div id="crosshair-power-fill" class="crosshair-power-fill"></div>
+      </div>
+    </div>
+
+    <!-- Auto-hiding Pointer Lock Hint -->
+    <div id="lock-hint" class="lock-hint hidden" aria-live="off">Click pitch to aim with mouse · ESC to unlock · Right-Drag / Arrows also pan</div>
 
     <!-- Bottom center local player gauges -->
     <div id="hud-meters">
@@ -52,18 +84,12 @@
         <div class="meter-head">
           <span class="charge-head-left">
             <span id="charge-type-badge" class="shot-badge type-power">POWER</span>
-            <span id="charge-label">RELEASE IN GREEN</span>
+            <span id="charge-label">SHOT POWER</span>
           </span>
           <span id="charge-pct">0%</span>
         </div>
         <div class="meter-track charge-track">
-          <div id="charge-awful-early-band" class="charge-zone-awful-early" title="Awful early zone"></div>
-          <div id="charge-yellow-early-band" class="charge-zone-yellow" title="Early yellow zone"></div>
-          <div id="charge-green-band" class="charge-zone-green" title="Green sweet spot"></div>
-          <div id="charge-yellow-late-band" class="charge-zone-yellow" title="Late yellow zone"></div>
-          <div id="charge-late-band" class="charge-zone-late" title="Awful late overcharge zone"></div>
           <div id="charge-fill" class="meter-fill charge-fill"></div>
-          <div id="charge-needle" class="charge-needle"></div>
         </div>
       </div>
 
@@ -92,8 +118,8 @@
 
     <!-- Bottom right subtle controls cheat-sheet -->
     <div id="hud-controls">
-      <div class="ctrl-line"><span class="ctrl-tag ctrl-offense">ON BALL:</span> <kbd>Space</kbd> Power · <kbd>Shift+Space</kbd> Curl · <kbd>C</kbd> Trivela · <kbd>R</kbd> Chip · <kbd>F</kbd> Juke · <kbd>V</kbd> Flick · <kbd>E</kbd> Pass</div>
-      <div class="ctrl-line"><span class="ctrl-tag ctrl-defense">OFF BALL:</span> <kbd>Space</kbd> Shove · <kbd>Shift+Space</kbd> Dive · <kbd>C</kbd> Slide · <kbd>R</kbd> Jockey · <kbd>Q</kbd> Taunt · <kbd>M</kbd> Mute</div>
+      <div class="ctrl-line"><kbd>MOUSE</kbd> Pan/Aim · <kbd>WASD</kbd> Move · <kbd>SPACE</kbd> Jump/Head · <kbd>LMB</kbd> Shoot · <kbd>Q/E</kbd> Tap Spin L/R (1-5) · <kbd>RMB</kbd> Lob/Pass</div>
+      <div class="ctrl-line"><kbd>SHIFT</kbd> Sprint · <kbd>Z/1</kbd> Switch AI · <kbd>X/C</kbd> Slide · <kbd>F</kbd> Juke/Poke · <kbd>G</kbd> Ragdoll Flop · <kbd>R</kbd> Cancel/Jockey · <kbd>T</kbd> Taunt · <kbd>M</kbd> Mute</div>
     </div>
 
     <!-- Center comic event banner & countdown -->
@@ -125,7 +151,12 @@
     </div>
 
     <div class="lobby-section">
-      <div class="section-label">PLAYERS <span id="lobby-count">(0/4)</span></div>
+      <div class="section-label">PLAYERS <span id="lobby-count">(0/8)</span></div>
+      <div class="bot-controls-row">
+        <button id="btn-add-bot-red" class="mini-btn bot-btn bot-red" type="button">+ AI RED</button>
+        <button id="btn-add-bot-blue" class="mini-btn bot-btn bot-blue" type="button">+ AI BLUE</button>
+        <button id="btn-remove-bot" class="mini-btn bot-btn bot-rem" type="button">- AI</button>
+      </div>
       <div id="lobby-players" class="player-list"></div>
     </div>
 
@@ -140,6 +171,12 @@
     <div class="lobby-section">
       <div class="section-label">HAT</div>
       <div id="lobby-hats" class="hat-grid compact"></div>
+    </div>
+
+    <div class="lobby-section">
+      <div class="section-label">MAP</div>
+      <select id="lobby-map" class="arcade-select" aria-label="Map"></select>
+      <div id="lobby-map-desc" class="mutator-desc"></div>
     </div>
 
     <div class="lobby-section">

@@ -3,31 +3,37 @@
 [![Run on Fly.io](https://img.shields.io/badge/fly.io-deploy-purple?style=flat-square)](https://fly.io)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-**CAGE JAM** is a fast, loud, laugh-out-loud browser 3D arcade soccer game (*NBA Jam* meets *NFL Blitz* meets *Sega Soccer Slam*), built to run at a locked 60 FPS on low-spec Chromebooks over school Wi-Fi or LAN.
+**CAGE JAM** is a fast, loud, laugh-out-loud browser **3D Ragdoll Physics Soccer** game (inspired by Roblox *Ragdoll Soccer* × *NBA Jam* × *Sega Soccer Slam*), built to run at a locked 60 FPS on low-spec Chromebooks over school Wi-Fi or LAN, supporting up to **8 players (4v4, human or AI bots)** on a massive `180m × 112m` stadium pitch.
 
 ---
 
 ## 🎮 Controls Table
 
-All actions use ergonomic keys designed to avoid Chromebook keyboard ghosting:
-
-| Key | Action | Description |
+| Input | Action | Description |
 | :--- | :--- | :--- |
-| `WASD` / `Arrow Keys` | **Move / Corner Aim** | Smooth 8-directional movement; while holding any shot key, `W`/`S` (Up/Down) sweeps your aim between the top and bottom goalposts |
-| `Shift` | **Turbo Boost** | Drains/recharges stamina bar; emits fiery trail sparks |
-| `Space` (with ball) | **Power Shot** | Hold & release in the **GREEN** zone for a blistering knuckleball rocket; hold at 100% Super for **MEGA SHOT** |
-| `Shift + Space` (with ball) | **Curler (Inside Foot)** | Whipped finesse shot that starts wide and bends inward around the keeper |
-| `C` (with ball) | **Trivela (Outside Foot)** | Fast late-breaking outside-boot swerve that whips outward past a sliding keeper |
-| `R` (with ball) | **Chip / Lob** | High delicate scoop that loops over a rushing keeper and drops under the crossbar |
-| `F` (with ball) | **Quick Juke / Cut** | Explosive directional cut with `0.22s` dodge i-frames (`15` turbo) — dodging a Shove/Slide/Dive triggers **ANKLES BROKEN!** |
-| `V` or `Shift + F` (with ball) | **Rainbow Flick / Hurdle** | Flicks ball over sliding/diving defenders while hurdling forward (`15` turbo) — sets up a One-Timer Volley! |
-| `E` | **Context Pass** | Pass toward teammate (shooting immediately after catching a pass widens the **GREEN** window for a One-Timer!) |
-| `Space` (without ball) | **Quick Shove** | Upright shove to flatten opponents and pop the ball loose |
-| `Shift + Space` (without ball) | **Blitz Spear Dive** | Horizontal flying tackle (`25` turbo) to blast opponents or goalies |
-| `C` (without ball) | **Slide Tackle** | Long low boots-first sweep (`15` turbo) — strips carriers, beats spins, and blocks low shots (**CLUTCH BLOCK!**) |
-| `R` (without ball, hold) | **Jockey / Intercept** | Crisp defensive strafe facing the ball (`1.85m` intercept aura) — shuts down Jukes & passes (**READ LIKE A BOOK!**) |
-| `Q` | **Taunt / Emote** | Backflip / spin animation + floating comic text + sound cue (Stand within `2.0m` of a stunned opponent for a jump-stomp taunt!) |
+| **Mouse Move** | **Pan Camera & Aim** | Click the pitch for 360° Pointer Lock (`ESC` to unlock); **Right-Click Drag** and **Arrow Keys** also pan without pointer lock; **Scroll Wheel** zooms |
+| `WASD` | **Camera-Relative Move** | `W` runs where you're looking; `A`/`D` strafe; `S` backpedals |
+| `Shift` | **Sprint / Turbo** | Drains/recharges stamina bar; emits trail sparks |
+| `Space` | **Jump / Aerial Header** | Full 3D jump for mid-air headers, diving blocks, and aerial volleys |
+| `Left Click (LMB)` | **Shoot (Where You Look)** | Hold for more power (`0–100%`) and release to shoot exactly where your crosshair points (`+15%` One-Timer volley boost; `70%+` at full Super fires **MEGA SHOT**); strikes carried or loose/airborne balls within `2.8m` |
+| `Q` / `E` | **Dial Curve Left (`Q`) / Right (`E`) (1–5)** | Tap (or briefly hold) to step spin from `-5` to `+5` — stays latched until you strike the ball (or cancel with `R`), previewed on the 5-chevron crosshair and 3D curve arc! |
+| `Right Click (RMB)` / `2` | **Lob / Chip / Pass** | High lofted pass or chip where you're looking (also curves with `Q`/`E`). Passing to an **AI teammate** automatically switches you onto them (*NBA Jam* style!); passing to a human teammate keeps them in control |
+| `Z` / `1` | **Switch to AI Teammate** | Manually take control of the AI teammate closest to the ball (great on defense!) |
+| `X` or `C` | **Ragdoll Slide Tackle** | Controlled boots-first turf slide — strips carriers, flattens non-Raging keepers, and blocks shots (**CLUTCH BLOCK!**) |
+| `F` | **Quick Juke / Poke-Shove** | On-ball: directional cut with dodge i-frames (**ANKLES BROKEN!**); off-ball: quick upright poke/shove |
+| `G` | **Manual Ragdoll Flop!** | Throw yourself full-ragdoll anytime for diving saves, belly-flop goals, or post-goal comedy |
+| `R` | **Cancel Shot / Jockey** | While charging: cancels shot cleanly; off-ball hold: defensive Jockey intercept stance (**READ LIKE A BOOK!**) |
+| `T` | **Taunt / Emote** | Backflip / spin + floating comic bubble (near a downed player triggers jump-stomp `"STAY DOWN!"`) |
 | `M` | **Audio Mute** | Instant toggle for master audio / sound effects |
+| `Tab` | **Lobby Drawer** | Toggle the Warmup Lobby (team, hat, mutator, map selector) |
+
+---
+
+## 🗺️ Adding New Maps
+
+Maps are data-driven and auto-discovered from `config/maps/*.json` (and hot-reloaded on Rematch!):
+1. Copy `config/maps/stadium_classic.json` to `config/maps/my_arena.json` and change its `id`, `name`, `pitch` dimensions, `physics` multipliers, `visuals`, `spawnPoints`, and optional `obstacles` (`cylinder`, `bumper`, or `box`).
+2. Restart or click **Rematch** — your new map automatically appears in the lobby **Map** dropdown and renders in 3D via `web/src/maps/registry.js` (or register a custom visual theme in `web/src/maps/`!).
 
 ---
 

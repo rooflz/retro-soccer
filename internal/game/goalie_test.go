@@ -15,10 +15,10 @@ func TestGoalieStaminaDrainAndDeflection(t *testing.T) {
 	g := s.Goalies[1]
 	g.Z = 0
 
-	// First normal hard shot: drains 35 stamina and deflects outward.
+	// First normal hard shot: drains 35 stamina (34..48 m/s tier) and deflects outward.
 	s.Ball = Ball{
 		X: g.X - 1.4, Y: 0.6, Z: 0,
-		VX: 28.0, VY: 0, VZ: 0,
+		VX: 40.0, VY: 0, VZ: 0,
 		Active: true, LastTouchID: p1.ID, LastTouchTeam: 0, PrevTouchTeam: -1,
 	}
 	s.Step(testDt)
@@ -40,7 +40,7 @@ func TestGoalieStaminaDrainAndDeflection(t *testing.T) {
 	// On-fire shot deals 70 damage -> depletes remaining ~65 stamina and blasts goalie!
 	s.Ball = Ball{
 		X: g.X - 1.4, Y: 0.6, Z: g.Z,
-		VX: 32.0, VY: 0, VZ: 0, Fire: true,
+		VX: 45.0, VY: 0, VZ: 0, Fire: true,
 		Active: true, LastTouchID: p1.ID, LastTouchTeam: 0, PrevTouchTeam: -1,
 	}
 	s.Step(testDt)
@@ -148,15 +148,16 @@ func TestMegaShotBlastsThroughGoalie(t *testing.T) {
 
 func TestGoalieRushOutOn1v1AndHoldWhenDefended(t *testing.T) {
 	s := newTestSim(nil)
+	L := s.Cfg.Pitch.HalfLength
 	attacker := s.AddPlayer("att", "Red", 0, "none")
-	attacker.X, attacker.Z, attacker.Rot = 16.0, 0, math.Pi/2
+	attacker.X, attacker.Z, attacker.Rot = L-8.5, 0, math.Pi/2
 	s.Ball.Owner = attacker.ID
 	g := s.Goalies[1]
 	homeX := g.X
 
-	// 1v1 inside rushOutDist (8m < 10.5m): keeper advances off goal line.
+	// 1v1 inside rushOutDist (8.5m < 14.0m): keeper advances off goal line.
 	for i := 0; i < 18; i++ {
-		attacker.X = 16.0
+		attacker.X = L - 8.5
 		s.Step(testDt)
 	}
 	if g.X >= homeX-1.5 {
@@ -165,10 +166,10 @@ func TestGoalieRushOutOn1v1AndHoldWhenDefended(t *testing.T) {
 
 	// Add a Blue defender closer to goal than attacker: keeper retreats back toward homeX.
 	def := s.AddPlayer("def", "Blue", 1, "none")
-	def.X, def.Z = 19.5, 0
-	for i := 0; i < 30; i++ {
-		attacker.X = 16.0
-		def.X = 19.5
+	def.X, def.Z = L-4.5, 0
+	for i := 0; i < 45; i++ {
+		attacker.X = L - 8.5
+		def.X = L - 4.5
 		s.Step(testDt)
 	}
 	if math.Abs(g.X-homeX) > 0.5 {
@@ -185,7 +186,7 @@ func TestGoalieReactionDelayAndDive(t *testing.T) {
 
 	// Fire a fast corner shot from within 14m toward bottom post (+Z).
 	s.Ball = Ball{
-		X: 12, Y: 1.0, Z: 0,
+		X: s.Cfg.Pitch.HalfLength - 12.0, Y: 1.0, Z: 0,
 		VX: 28.0, VY: 2.0, VZ: 6.8,
 		Active: true, ShotType: protocol.ShotPower,
 		LastTouchID: p1.ID, LastTouchTeam: 0, PrevTouchTeam: -1,
@@ -223,68 +224,68 @@ func TestGoaliePowerShotStaminaDamage(t *testing.T) {
 	g := s.Goalies[1]
 	g.Z = 0
 
-	// Weak/half-power shot (< 29 m/s) deals 22 stamina damage.
+	// Weak/half-power shot (< 34 m/s) deals 20 stamina damage.
 	s.Ball = Ball{
 		X: g.X - 1.2, Y: 1.0, Z: 0,
-		VX: 27.0, VY: 0, VZ: 0,
+		VX: 30.0, VY: 0, VZ: 0,
 		Active: true, ShotType: protocol.ShotPower, Perfect: false,
 		LastTouchID: p1.ID, LastTouchTeam: 0, PrevTouchTeam: -1,
 	}
 	s.Step(testDt)
-	if math.Abs(g.Stamina-78.0) > 1.0 {
-		t.Fatalf("expected weak power shot to leave ~78 stamina (22 dmg), got %f", g.Stamina)
+	if math.Abs(g.Stamina-80.0) > 1.0 {
+		t.Fatalf("expected weak power shot to leave ~80 stamina (20 dmg), got %f", g.Stamina)
 	}
 
-	// Mid power shot (29..37 m/s) deals 38 stamina damage.
+	// Mid power shot (34..48 m/s) deals 35 stamina damage.
 	g.Stamina = s.Cfg.Goalie.MaxStamina
 	s.Ball = Ball{
 		X: g.X - 1.2, Y: 1.0, Z: 0,
-		VX: 32.0, VY: 0, VZ: 0,
+		VX: 42.0, VY: 0, VZ: 0,
 		Active: true, ShotType: protocol.ShotPower, Perfect: false,
 		LastTouchID: p1.ID, LastTouchTeam: 0, PrevTouchTeam: -1,
 	}
 	s.Step(testDt)
-	if math.Abs(g.Stamina-62.0) > 1.0 {
-		t.Fatalf("expected mid power shot to leave ~62 stamina (38 dmg), got %f", g.Stamina)
+	if math.Abs(g.Stamina-65.0) > 1.0 {
+		t.Fatalf("expected mid power shot to leave ~65 stamina (35 dmg), got %f", g.Stamina)
 	}
 
-	// Fast non-green power shot (>= 37 m/s) deals 55 stamina damage.
+	// Fast shot (>= 48 m/s) deals 55 stamina damage regardless of Perfect flag.
 	g.Stamina = s.Cfg.Goalie.MaxStamina
 	s.Ball = Ball{
 		X: g.X - 1.2, Y: 1.0, Z: 0,
-		VX: 40.0, VY: 0, VZ: 0,
+		VX: 54.0, VY: 0, VZ: 0,
 		Active: true, ShotType: protocol.ShotPower, Perfect: false,
 		LastTouchID: p1.ID, LastTouchTeam: 0, PrevTouchTeam: -1,
 	}
 	s.Step(testDt)
 	if math.Abs(g.Stamina-45.0) > 1.0 {
-		t.Fatalf("expected fast non-green power shot to leave ~45 stamina (55 dmg), got %f", g.Stamina)
+		t.Fatalf("expected fast shot to leave ~45 stamina (55 dmg), got %f", g.Stamina)
 	}
 
-	// Green power rocket (>= 37 m/s, Perfect) deals 75 stamina damage.
+	// Fast shot (>= 48 m/s, Perfect) also deals clean speed-scaled 55 stamina damage.
 	g.Stamina = s.Cfg.Goalie.MaxStamina
 	s.Ball = Ball{
 		X: g.X - 1.2, Y: 1.0, Z: 0,
-		VX: 40.0, VY: 0, VZ: 0,
+		VX: 54.0, VY: 0, VZ: 0,
 		Active: true, ShotType: protocol.ShotPower, Perfect: true,
 		LastTouchID: p1.ID, LastTouchTeam: 0, PrevTouchTeam: -1,
 	}
 	s.Step(testDt)
-	if math.Abs(g.Stamina-25.0) > 1.0 {
-		t.Fatalf("expected green power shot to leave ~25 stamina (75 dmg), got %f", g.Stamina)
+	if math.Abs(g.Stamina-45.0) > 1.0 {
+		t.Fatalf("expected fast full-power shot to leave ~45 stamina (55 dmg), got %f", g.Stamina)
 	}
 
-	// On-fire green power rocket deals 80 stamina damage.
+	// On-fire shot deals 70 stamina damage.
 	g.Stamina = s.Cfg.Goalie.MaxStamina
 	s.Ball = Ball{
 		X: g.X - 1.2, Y: 1.0, Z: 0,
-		VX: 40.0, VY: 0, VZ: 0, Fire: true,
+		VX: 54.0, VY: 0, VZ: 0, Fire: true,
 		Active: true, ShotType: protocol.ShotPower, Perfect: true,
 		LastTouchID: p1.ID, LastTouchTeam: 0, PrevTouchTeam: -1,
 	}
 	s.Step(testDt)
-	if math.Abs(g.Stamina-20.0) > 1.0 {
-		t.Fatalf("expected on-fire green power shot to leave ~20 stamina (80 dmg), got %f", g.Stamina)
+	if math.Abs(g.Stamina-30.0) > 1.0 {
+		t.Fatalf("expected on-fire shot to leave ~30 stamina (70 dmg), got %f", g.Stamina)
 	}
 }
 
@@ -294,10 +295,10 @@ func TestGoalieVerticalReachLetsHighBallPass(t *testing.T) {
 	p1 := s.AddPlayer("p1", "Red", 0, "none")
 	g := s.Goalies[1]
 	g.Z = 0
-	g.Diving = 1 // even at diveReachHeight=2.70, y=3.1 (bottom=2.8) sails over!
+	g.Diving = 1 // even at diveReachHeight=4.0, y=4.5 (bottom-adj=4.33) sails over!
 
 	s.Ball = Ball{
-		X: g.X - 0.8, Y: 3.1, Z: 0,
+		X: g.X - 0.8, Y: 4.5, Z: 0,
 		VX: 20.0, VY: 0, VZ: 0,
 		Active: true, ShotType: protocol.ShotChip,
 		LastTouchID: p1.ID, LastTouchTeam: 0, PrevTouchTeam: -1,
@@ -337,7 +338,7 @@ func TestGoalieSavesMidfieldHalfPowerStraightShot(t *testing.T) {
 			g.Z = 0
 
 			s.Ball = Ball{
-				X: 0.0, Y: tc.y, Z: tc.z,
+				X: s.Cfg.Pitch.HalfLength - 24.0, Y: tc.y, Z: tc.z,
 				VX: tc.vx, VY: tc.vy, VZ: 0.0,
 				Active: true, ShotType: tc.shotType,
 				LastTouchID: p1.ID, LastTouchTeam: 0, PrevTouchTeam: -1,

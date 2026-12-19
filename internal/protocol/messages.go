@@ -38,6 +38,7 @@ const (
 	StateSliding      = "SLIDING"
 	StateSlideRecover = "SLIDE_RECOVER"
 	StateJockey       = "JOCKEY"
+	StateRagdoll      = "RAGDOLL"
 )
 
 // AI goalie simulation states.
@@ -53,10 +54,13 @@ const (
 	ActionHat             = "hat"
 	ActionReady           = "ready"
 	ActionMutator         = "mutator"
+	ActionMap             = "map"
 	ActionBossToggle      = "boss_toggle"
 	ActionStart           = "start"
 	ActionRematch         = "rematch"
 	ActionRouletteRematch = "roulette_rematch"
+	ActionAddBot          = "add_bot"
+	ActionRemoveBot       = "remove_bot"
 )
 
 // Shot type identifiers.
@@ -65,6 +69,7 @@ const (
 	ShotCurler  = "curler"
 	ShotTrivela = "trivela"
 	ShotChip    = "chip"
+	ShotLob     = "lob"
 	ShotMega    = "mega"
 )
 
@@ -111,6 +116,9 @@ const (
 	EventClutchBlock   = "clutch_block"
 	EventIntercept     = "intercept"
 	EventShotBlunder   = "shot_blunder"
+	EventRagdoll       = "ragdoll"
+	EventHeader        = "header"
+	EventControlSwitch = "control_switch"
 )
 
 var validHats = []string{
@@ -215,10 +223,21 @@ type InputMsg struct {
 	ShotType      string  `json:"shotType,omitempty"`
 	AimZ          float64 `json:"aimZ,omitempty"`
 	HasAim        bool    `json:"hasAim,omitempty"`
-	JukePressed   bool    `json:"jukePressed,omitempty"`
-	FlickPressed  bool    `json:"flickPressed,omitempty"`
-	SlidePressed  bool    `json:"slidePressed,omitempty"`
-	JockeyHeld    bool    `json:"jockeyHeld,omitempty"`
+	JukePressed    bool    `json:"jukePressed,omitempty"`
+	FlickPressed   bool    `json:"flickPressed,omitempty"`
+	SlidePressed   bool    `json:"slidePressed,omitempty"`
+	JockeyHeld     bool    `json:"jockeyHeld,omitempty"`
+	AimYaw         float64 `json:"aimYaw,omitempty"`
+	AimPitch       float64 `json:"aimPitch,omitempty"`
+	HasLookAim     bool    `json:"hasLookAim,omitempty"`
+	CurveDir       int     `json:"curveDir,omitempty"`
+	JumpPressed    bool    `json:"jumpPressed,omitempty"`
+	LobPressed     bool    `json:"lobPressed,omitempty"`
+	LobHeld        bool    `json:"lobHeld,omitempty"`
+	LobReleased    bool    `json:"lobReleased,omitempty"`
+	RagdollPressed bool    `json:"ragdollPressed,omitempty"`
+	CancelPressed  bool    `json:"cancelPressed,omitempty"`
+	SwitchPressed  bool    `json:"switchPressed,omitempty"`
 }
 
 // WelcomeMsg confirms room join and assigns the client's player ID.
@@ -243,9 +262,10 @@ type RoomPlayerInfo struct {
 	Ready  bool   `json:"ready"`
 	IsBoss bool   `json:"isBoss"`
 	IsHost bool   `json:"isHost"`
+	IsBot  bool   `json:"isBot,omitempty"`
 }
 
-// RoomStateMsg broadcasts room membership, phase, mutator, and active config.
+// RoomStateMsg broadcasts room membership, phase, mutator, map selection, and active config.
 type RoomStateMsg struct {
 	Type        string           `json:"type"`
 	Code        string           `json:"code"`
@@ -254,6 +274,9 @@ type RoomStateMsg struct {
 	BossEnabled bool             `json:"bossEnabled"`
 	Players     []RoomPlayerInfo `json:"players"`
 	Config      any              `json:"config"`
+	MapID       string           `json:"mapId,omitempty"`
+	Map         any              `json:"map,omitempty"`
+	Maps        any              `json:"maps,omitempty"`
 }
 
 // BallSnap represents the ball's state inside a SnapshotMsg.
@@ -275,22 +298,30 @@ type BallSnap struct {
 
 // PlayerSnap represents a player's state inside a SnapshotMsg.
 type PlayerSnap struct {
-	ID       string  `json:"id"`
-	X        float64 `json:"x"`
-	Z        float64 `json:"z"`
-	VX       float64 `json:"vx"`
-	VZ       float64 `json:"vz"`
-	Rot      float64 `json:"rot"`
-	State    string  `json:"state"`
-	Turbo    float64 `json:"turbo"`
-	Super    float64 `json:"super"`
-	Stun     float64 `json:"stun"`
-	Fire     bool    `json:"fire"`
-	Charge   float64 `json:"charge"`
-	Taunt    float64 `json:"taunt"`
-	AckSeq   uint32  `json:"ackSeq"`
-	AimZ     float64 `json:"aimZ,omitempty"`
-	ShotType string  `json:"shotType,omitempty"`
+	ID          string  `json:"id"`
+	X           float64 `json:"x"`
+	Y           float64 `json:"y,omitempty"`
+	Z           float64 `json:"z"`
+	VX          float64 `json:"vx"`
+	VY          float64 `json:"vy,omitempty"`
+	VZ          float64 `json:"vz"`
+	Rot         float64 `json:"rot"`
+	State       string  `json:"state"`
+	Turbo       float64 `json:"turbo"`
+	Super       float64 `json:"super"`
+	Stun        float64 `json:"stun"`
+	Fire        bool    `json:"fire"`
+	Charge      float64 `json:"charge"`
+	Taunt       float64 `json:"taunt"`
+	AckSeq      uint32  `json:"ackSeq"`
+	AimZ        float64 `json:"aimZ,omitempty"`
+	ShotType    string  `json:"shotType,omitempty"`
+	Ragdoll     bool    `json:"ragdoll,omitempty"`
+	RagdollSpin float64 `json:"ragdollSpin,omitempty"`
+	CurveDir    int     `json:"curveDir,omitempty"`
+	AimYaw      float64 `json:"aimYaw,omitempty"`
+	AimPitch    float64 `json:"aimPitch,omitempty"`
+	IsBot       bool    `json:"isBot,omitempty"`
 }
 
 // GoalieSnap represents an AI goalie's state inside a SnapshotMsg.

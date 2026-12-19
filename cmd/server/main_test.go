@@ -355,10 +355,13 @@ func TestStaticAssetsAndCacheHeaders(t *testing.T) {
 		"/src/main.js",
 		"/src/scene.js",
 		"/src/entities.js",
+		"/src/ragdoll.js",
 		"/src/audio.js",
 		"/src/net.js",
 		"/src/hud.js",
 		"/src/input.js",
+		"/src/maps/registry.js",
+		"/src/maps/stadium_classic.js",
 	}
 
 	for _, p := range paths {

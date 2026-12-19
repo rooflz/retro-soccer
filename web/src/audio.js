@@ -140,6 +140,18 @@ const DEFAULT_EVENTS = {
     volume: 0.85,
     synth: { type: 'blunder_trickle', freq: 240, endFreq: 95, duration: 0.34, gain: 0.52 },
   },
+  ragdoll: {
+    volume: 0.88,
+    synth: { type: 'ragdoll_flop', freq: 175, endFreq: 52, duration: 0.34, gain: 0.56 },
+  },
+  jump: {
+    volume: 0.78,
+    synth: { type: 'jump_hop', freq: 240, endFreq: 560, duration: 0.17, gain: 0.44 },
+  },
+  header: {
+    volume: 0.88,
+    synth: { type: 'header_thump', freq: 290, endFreq: 95, duration: 0.14, gain: 0.58 },
+  },
 };
 
 function clampFreq(hz, sampleRate) {
@@ -1020,6 +1032,53 @@ export class AudioEngine {
         this._playOsc('sine', now + 0.03, 0.16, 640 * pitch, 220 * pitch, 0.45, 0.006, true, bus);
         // Limp little boot scuff thud.
         primaryOsc = this._playOsc('triangle', now + 0.01, Math.max(0.18, dur * 0.68), f0, f1, 0.5, 0.005, true, bus);
+        break;
+      }
+      case 'ragdoll_flop': {
+        // Comical floppy rubbery thud + secondary turf bounce + quick tumble rustle!
+        const bus = ctx.createGain();
+        bus.gain.setValueAtTime(Math.min(0.94, gainVal * 1.1), now);
+        bus.connect(this.masterGain);
+
+        const bodyOsc = this._playOsc('sine', now, 0.17, f0, f1, 0.78, 0.004, true, bus);
+        const wobLfo = ctx.createOscillator();
+        const wobGain = ctx.createGain();
+        wobLfo.frequency.setValueAtTime(22, now);
+        wobGain.gain.setValueAtTime(26 * pitch, now);
+        wobGain.gain.exponentialRampToValueAtTime(3 * pitch, now + 0.16);
+        wobLfo.connect(wobGain);
+        wobGain.connect(bodyOsc.frequency);
+        wobLfo.start(now);
+        wobLfo.stop(now + 0.19);
+
+        // Soft rubbery harmonic slap + grass tumble rustle.
+        this._playOsc('triangle', now + 0.005, 0.11, f0 * 1.45, f1 * 1.15, 0.36, 0.004, true, bus);
+        this._playNoise(now, dur * 0.72, 0.44, 'lowpass', 1100 * pitch, 260 * pitch, 1.3, bus);
+        // Secondary floppy bounce thump.
+        primaryOsc = this._playOsc('sine', now + 0.13, Math.max(0.16, dur - 0.12), f0 * 0.72, f1 * 0.85, 0.48, 0.005, true, bus);
+        this._playNoise(now + 0.13, 0.12, 0.28, 'bandpass', 720 * pitch, 240 * pitch, 1.5, bus);
+        break;
+      }
+      case 'jump_hop': {
+        // Crisp light athletic upward boing-whoosh!
+        const bus = ctx.createGain();
+        bus.gain.setValueAtTime(Math.min(0.92, gainVal * 1.05), now);
+        bus.connect(this.masterGain);
+
+        primaryOsc = this._playOsc('sine', now, dur, f0, f1, 0.68, 0.006, true, bus);
+        this._playOsc('triangle', now + 0.01, dur * 0.78, f0 * 1.5, f1 * 1.35, 0.26, 0.006, true, bus);
+        this._playNoise(now, dur * 0.85, 0.26, 'bandpass', 580 * pitch, 2300 * pitch, 1.9, bus);
+        break;
+      }
+      case 'header_thump': {
+        // Punchy hollow mid-frequency head-ball THOK!
+        const bus = ctx.createGain();
+        bus.gain.setValueAtTime(Math.min(0.94, gainVal * 1.1), now);
+        bus.connect(this.masterGain);
+
+        primaryOsc = this._playOsc('triangle', now, dur, f0, f1, 0.85, 0.002, true, bus);
+        this._playOsc('sine', now, dur * 0.82, f0 * 0.86, f1 * 0.78, 0.72, 0.002, true, bus);
+        this._playNoise(now, 0.06, 0.56, 'bandpass', 1250 * pitch, 480 * pitch, 2.0, bus);
         break;
       }
       case 'thump':

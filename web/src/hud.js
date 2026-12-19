@@ -36,16 +36,48 @@ export const MUTATORS = [
 const HAT_MAP = new Map(HATS.map((h) => [h.id, h]));
 const MUTATOR_MAP = new Map(MUTATORS.map((m) => [m.id, m]));
 const DEFAULT_SHOT_CHARGE_SEC = 0.72;
-const DEFAULT_AWFUL_EARLY_END = 0.24;
-const DEFAULT_GREEN_START = 0.64;
-const DEFAULT_GREEN_END = 0.88;
-const DEFAULT_OVERCHARGE = 0.94;
 const SHOT_TYPE_LABELS = {
   power: 'POWER',
   curler: 'CURLER',
   trivela: 'TRIVELA',
-  chip: 'CHIP',
+  chip: 'LOB',
+  lob: 'LOB',
 };
+
+function lerpPowerColor(ratio) {
+  // Smoothly warms crisp white (#ffffff) into bright gold (#ffd60a) above 80% power.
+  if (ratio <= 0.8) return '#ffffff';
+  const k = Math.max(0, Math.min(1, (ratio - 0.8) / 0.2));
+  const r = 255;
+  const g = Math.round(255 + (214 - 255) * k);
+  const b = Math.round(255 + (10 - 255) * k);
+  return `rgb(${r}, ${g}, ${b})`;
+}
+
+function resolveShotBarStyle(ratio, curveDir, isLob, isMegaReady) {
+  if (isLob) {
+    return { background: '#fde047', shadow: '0 0 8px rgba(253, 224, 71, 0.55)', isMega: false };
+  }
+  if (curveDir < 0) {
+    return { background: '#38bdf8', shadow: '0 0 8px rgba(56, 189, 248, 0.6)', isMega: false };
+  }
+  if (curveDir > 0) {
+    return { background: '#f472b6', shadow: '0 0 8px rgba(244, 114, 182, 0.6)', isMega: false };
+  }
+  if (isMegaReady && ratio >= 0.7) {
+    return {
+      background: 'linear-gradient(90deg, #ff8c00 0%, #ffd60a 100%)',
+      shadow: '0 0 10px rgba(255, 168, 0, 0.75)',
+      isMega: true,
+    };
+  }
+  const color = lerpPowerColor(ratio);
+  return {
+    background: color,
+    shadow: ratio > 0.8 ? '0 0 8px rgba(255, 214, 10, 0.55)' : '0 0 5px rgba(255, 255, 255, 0.45)',
+    isMega: false,
+  };
+}
 
 function sanitizeNickname(raw) {
   return String(raw || '').replace(/[^a-zA-Z0-9]/g, '').slice(0, 10);
@@ -99,12 +131,13 @@ export class HudController {
     this.lastPlayerId = '';
     this.lastScore = [0, 0];
     this._lastAwards = null;
+    this._mapsList = [];
+    this._mapsKey = '';
 
     this._bannerTimer = null;
     this._countdownTimer = null;
     this._toastTimer = null;
     this._flashTimer = null;
-    this._shotFlash = { untilMs: 0, quality: '', shotType: 'power', label: '' };
 
     this._cacheElements();
     this._buildStaticPickers();
@@ -124,20 +157,24 @@ export class HudController {
       phaseBadge: document.getElementById('phase-badge'),
       clock: document.getElementById('match-clock'),
       roomPill: document.getElementById('room-pill'),
+      mapPill: document.getElementById('map-pill'),
       mutatorPill: document.getElementById('mutator-pill'),
       bossBadge: document.getElementById('boss-badge'),
+
+      crosshair: document.getElementById('crosshair'),
+      crosshairPower: document.getElementById('crosshair-power'),
+      crosshairPowerFill: document.getElementById('crosshair-power-fill'),
+      curveLeftInd: document.getElementById('curve-left-ind'),
+      curveRightInd: document.getElementById('curve-right-ind'),
+      curveLeftChevs: Array.from(document.querySelectorAll('#curve-left-ind .curve-chev')),
+      curveRightChevs: Array.from(document.querySelectorAll('#curve-right-ind .curve-chev')),
+      lockHint: document.getElementById('lock-hint'),
 
       chargeWrap: document.getElementById('charge-wrap'),
       chargeTypeBadge: document.getElementById('charge-type-badge'),
       chargeLabel: document.getElementById('charge-label'),
       chargePct: document.getElementById('charge-pct'),
-      chargeAwfulEarlyBand: document.getElementById('charge-awful-early-band'),
-      chargeYellowEarlyBand: document.getElementById('charge-yellow-early-band'),
-      chargeGreenBand: document.getElementById('charge-green-band'),
-      chargeYellowLateBand: document.getElementById('charge-yellow-late-band'),
-      chargeLateBand: document.getElementById('charge-late-band'),
       chargeFill: document.getElementById('charge-fill'),
-      chargeNeedle: document.getElementById('charge-needle'),
       turboFill: document.getElementById('turbo-fill'),
       turboValue: document.getElementById('turbo-value'),
       superCard: document.getElementById('super-card'),
@@ -157,10 +194,15 @@ export class HudController {
       btnCopyLink: document.getElementById('btn-copy-link'),
       btnCloseLobby: document.getElementById('btn-close-lobby'),
       lobbyCount: document.getElementById('lobby-count'),
+      btnAddBotRed: document.getElementById('btn-add-bot-red'),
+      btnAddBotBlue: document.getElementById('btn-add-bot-blue'),
+      btnRemoveBot: document.getElementById('btn-remove-bot'),
       lobbyPlayers: document.getElementById('lobby-players'),
       lobbyTeamRed: document.getElementById('lobby-team-red'),
       lobbyTeamBlue: document.getElementById('lobby-team-blue'),
       lobbyHats: document.getElementById('lobby-hats'),
+      lobbyMap: document.getElementById('lobby-map'),
+      lobbyMapDesc: document.getElementById('lobby-map-desc'),
       lobbyMutatorSelect: document.getElementById('lobby-mutator-select'),
       lobbyMutatorDesc: document.getElementById('lobby-mutator-desc'),
       btnBossToggle: document.getElementById('btn-boss-toggle'),
@@ -362,6 +404,21 @@ export class HudController {
       this.el.btnCloseLobby.blur();
     });
 
+    this.el.btnAddBotRed?.addEventListener('click', () => {
+      this.onLobbyAction?.('add_bot', 0);
+      this.el.btnAddBotRed.blur();
+    });
+
+    this.el.btnAddBotBlue?.addEventListener('click', () => {
+      this.onLobbyAction?.('add_bot', 1);
+      this.el.btnAddBotBlue.blur();
+    });
+
+    this.el.btnRemoveBot?.addEventListener('click', () => {
+      this.onLobbyAction?.('remove_bot', '');
+      this.el.btnRemoveBot.blur();
+    });
+
     this.el.btnCopyLink.addEventListener('click', async () => {
       await this._copyRoomLink();
       this.el.btnCopyLink.blur();
@@ -375,6 +432,16 @@ export class HudController {
     this.el.lobbyTeamBlue.addEventListener('click', () => {
       this.onLobbyAction?.('team', 1);
       this.el.lobbyTeamBlue.blur();
+    });
+
+    this.el.lobbyMap.addEventListener('change', () => {
+      const id = this.el.lobbyMap.value;
+      const meta = this._mapsList.find((m) => m.id === id);
+      if (meta) {
+        this.el.lobbyMapDesc.textContent = meta.description || '';
+      }
+      this.onLobbyAction?.('map', id);
+      this.el.lobbyMap.blur();
     });
 
     this.el.lobbyMutatorSelect.addEventListener('change', () => {
@@ -533,6 +600,68 @@ export class HudController {
     this.el.hud.classList.remove('hidden');
   }
 
+  isBlockingUiOpen() {
+    return (
+      !this.el.authOverlay.classList.contains('hidden') ||
+      !this.el.joinOverlay.classList.contains('hidden') ||
+      !this.el.postmatchOverlay.classList.contains('hidden')
+    );
+  }
+
+  closeLobby() {
+    this.setLobbyOpen(false);
+  }
+
+  updateCrosshair(curveDir = 0, isLocked = false, isCharging = false, powerRatio = 0, isMegaReady = false, shotType = 'power') {
+    const inGame = !this.el.hud.classList.contains('hidden') && !this.isBlockingUiOpen();
+    const charging = inGame && Boolean(isCharging);
+    const spin = Number.isFinite(curveDir) ? Math.max(-5, Math.min(5, Math.round(curveDir))) : 0;
+    const leftLevel = Math.max(0, -spin);
+    const rightLevel = Math.max(0, spin);
+    if (this.el.crosshair) {
+      this.el.crosshair.classList.toggle('hidden', !inGame);
+      this.el.crosshair.classList.toggle('charging', charging);
+    }
+    if (this.el.crosshairPower && this.el.crosshairPowerFill) {
+      this.el.crosshairPower.classList.toggle('hidden', !charging);
+      if (charging) {
+        const ratio = Math.max(0, Math.min(1, Number.isFinite(powerRatio) ? powerRatio : 0));
+        const isLob = shotType === 'lob' || shotType === 'chip';
+        const style = resolveShotBarStyle(ratio, spin, isLob, Boolean(isMegaReady));
+        this.el.crosshairPowerFill.style.width = `${(ratio * 100).toFixed(1)}%`;
+        this.el.crosshairPowerFill.style.background = style.background;
+        this.el.crosshairPowerFill.style.boxShadow = style.shadow;
+        this.el.crosshairPower.classList.toggle('is-mega', style.isMega);
+      } else {
+        this.el.crosshairPowerFill.style.width = '0%';
+        this.el.crosshairPower.classList.remove('is-mega');
+      }
+    }
+    if (this.el.curveLeftInd) {
+      this.el.curveLeftInd.classList.toggle('active', leftLevel > 0);
+    }
+    if (this.el.curveLeftChevs) {
+      const n = this.el.curveLeftChevs.length;
+      for (let i = 0; i < n; i++) {
+        // Light inner-to-outer (index n-1 closest to reticle = step 1, index 0 next to Q = step 5)
+        this.el.curveLeftChevs[i].classList.toggle('lit', (n - 1 - i) < leftLevel);
+      }
+    }
+    if (this.el.curveRightInd) {
+      this.el.curveRightInd.classList.toggle('active', rightLevel > 0);
+    }
+    if (this.el.curveRightChevs) {
+      const n = this.el.curveRightChevs.length;
+      for (let i = 0; i < n; i++) {
+        // Light inner-to-outer (index 0 closest to reticle = step 1, index n-1 next to E = step 5)
+        this.el.curveRightChevs[i].classList.toggle('lit', i < rightLevel);
+      }
+    }
+    if (this.el.lockHint) {
+      this.el.lockHint.classList.toggle('hidden', !inGame || Boolean(isLocked));
+    }
+  }
+
   setLobbyOpen(open) {
     this.lobbyOpen = Boolean(open);
     if (this.lobbyOpen) {
@@ -571,6 +700,49 @@ export class HudController {
 
     // Update top pills
     this.el.roomPill.textContent = `CODE: ${this.currentRoomCode || '----'}`;
+
+    // Populate map selector dynamically from roomState.maps
+    const maps = Array.isArray(roomState.maps) ? roomState.maps : [];
+    const activeMapId = roomState.map?.id || roomState.mapId || (maps[0]?.id ?? '');
+    if (maps.length > 0) {
+      const mapsKey = maps.map((m) => `${m.id}:${m.name}`).join('|');
+      if (mapsKey !== this._mapsKey) {
+        this._mapsKey = mapsKey;
+        this._mapsList = maps;
+        this.el.lobbyMap.textContent = '';
+        for (const m of maps) {
+          const opt = document.createElement('option');
+          opt.value = m.id;
+          opt.textContent = m.name || m.id;
+          this.el.lobbyMap.appendChild(opt);
+        }
+      }
+    } else if (roomState.map?.id && this._mapsList.length === 0) {
+      this._mapsList = [{
+        id: roomState.map.id,
+        name: roomState.map.name || roomState.map.id,
+        description: roomState.map.description || '',
+      }];
+      this._mapsKey = `${roomState.map.id}:${roomState.map.name || ''}`;
+      this.el.lobbyMap.textContent = '';
+      const opt = document.createElement('option');
+      opt.value = roomState.map.id;
+      opt.textContent = roomState.map.name || roomState.map.id;
+      this.el.lobbyMap.appendChild(opt);
+    }
+
+    const activeMapMeta = this._mapsList.find((m) => m.id === activeMapId);
+    const mapName = roomState.map?.name || activeMapMeta?.name || activeMapId || 'Classic Cage';
+    if (this.el.mapPill) {
+      this.el.mapPill.textContent = mapName.toUpperCase();
+    }
+    if (activeMapId && document.activeElement !== this.el.lobbyMap) {
+      this.el.lobbyMap.value = activeMapId;
+    }
+    if (this.el.lobbyMapDesc) {
+      this.el.lobbyMapDesc.textContent = roomState.map?.description || activeMapMeta?.description || '';
+    }
+
     const mutId = roomState.mutator || roomState.config?.mutator?.id || 'classic';
     const mutMeta = MUTATOR_MAP.get(mutId);
     const mutName = roomState.config?.mutator?.name || mutMeta?.name || 'Classic Cage';
@@ -582,9 +754,15 @@ export class HudController {
 
     // Update Lobby Drawer contents
     this.el.lobbyRoomCode.textContent = this.currentRoomCode || '----';
-    this.el.lobbyCount.textContent = `(${players.length}/4)`;
+    const maxPlayers = roomState.maxPlayers || roomState.config?.maxPlayers || 8;
+    this.el.lobbyCount.textContent = `(${players.length}/${maxPlayers})`;
 
     // Player list (XSS-safe textContent)
+    const hasBots = players.some((p) => Boolean(p.isBot));
+    if (this.el.btnRemoveBot) {
+      this.el.btnRemoveBot.disabled = !hasBots;
+    }
+
     this.el.lobbyPlayers.textContent = '';
     for (const p of players) {
       const row = document.createElement('div');
@@ -605,6 +783,12 @@ export class HudController {
 
       const badges = document.createElement('div');
       badges.className = 'player-badges';
+      if (p.isBot) {
+        const b = document.createElement('span');
+        b.className = 'badge-chip bot';
+        b.textContent = 'BOT';
+        badges.appendChild(b);
+      }
       if (p.isBoss) {
         const b = document.createElement('span');
         b.className = 'badge-chip boss';
@@ -622,6 +806,18 @@ export class HudController {
         b.className = 'badge-chip ready';
         b.textContent = 'READY';
         badges.appendChild(b);
+      }
+      if (p.isBot) {
+        const rm = document.createElement('button');
+        rm.type = 'button';
+        rm.className = 'bot-remove-btn';
+        rm.title = `Remove ${p.name || 'Bot'}`;
+        rm.textContent = '×';
+        rm.addEventListener('click', () => {
+          this.onLobbyAction?.('remove_bot', p.id);
+          rm.blur();
+        });
+        badges.appendChild(rm);
       }
 
       row.append(left, badges);
@@ -653,7 +849,7 @@ export class HudController {
     this.el.btnStartMatch.textContent = amHost ? 'START MATCH' : 'WAITING FOR HOST';
 
     this.el.lobbyHint.textContent = players.length < 2
-      ? 'Share code or drive around solo in Warmup!'
+      ? 'Use + AI RED / + AI BLUE or share code!'
       : (amHost ? 'Hit START MATCH when ready!' : 'Practice shoves while host starts!');
 
     // Phase-based drawer & overlay transitions
@@ -673,36 +869,8 @@ export class HudController {
     }
   }
 
-  notifyShotFeedback(quality, shotTypeOrLabel = '', maybeLabel = '') {
-    const isShotType = Boolean(SHOT_TYPE_LABELS[shotTypeOrLabel]);
-    const shotType = isShotType ? shotTypeOrLabel : 'power';
-    const label = maybeLabel || (isShotType ? '' : shotTypeOrLabel);
-    const now = performance.now();
-    const greenActive = this._shotFlash.quality === 'green' && now < this._shotFlash.untilMs;
-    const blunderActive = (this._shotFlash.quality === 'blunder' || this._shotFlash.quality === 'late') && now < this._shotFlash.untilMs;
-
-    if (quality === 'green') {
-      this._shotFlash = {
-        untilMs: now + 680,
-        quality: 'green',
-        shotType,
-        label: label || 'GREEN!',
-      };
-    } else if ((quality === 'blunder' || quality === 'late') && !greenActive) {
-      this._shotFlash = {
-        untilMs: now + 680,
-        quality: 'blunder',
-        shotType,
-        label: label || (quality === 'late' ? 'LATE!' : 'WHIFF!'),
-      };
-    } else if (quality === 'yellow' && !greenActive && !blunderActive) {
-      this._shotFlash = {
-        untilMs: now + 520,
-        quality: 'yellow',
-        shotType,
-        label: label || 'EARLY',
-      };
-    }
+  notifyShotFeedback() {
+    // Timing-meter popups removed in favor of pure monotonic Hold-for-Power.
   }
 
   updateSnapshot(
@@ -712,7 +880,8 @@ export class HudController {
     inputChargeSec,
     roomConfig,
     inputShotType = 'power',
-    inputAimZ = 0
+    inputCurveDir = 0,
+    canKick = false
   ) {
     if (!interpState) return;
 
@@ -743,120 +912,74 @@ export class HudController {
 
     const superVal = Math.max(0, Math.min(100, localPlayer.super ?? 0));
     this.el.superFill.style.width = `${superVal.toFixed(1)}%`;
-    const isMegaReady = superVal >= 100;
+    const isMegaReady = superVal >= 99.5;
     this.el.superCard.classList.toggle('mega-ready', isMegaReady);
     this.el.superLabel.textContent = isMegaReady ? 'MEGA READY!' : 'SUPER';
     this.el.superValue.textContent = `${Math.round(superVal)}%`;
 
-    // Shot charge bar with 4-zone NBA 2K timing bands (Red / Yellow / Green / Yellow / Red)
+    // Clean monotonic Hold-for-Power bar (0% -> 100%)
     const ds = roomConfig?.dribbleAndShot;
     const maxChargeSec = Number.isFinite(ds?.shotChargeTimeSec) && ds.shotChargeTimeSec > 0.1
       ? ds.shotChargeTimeSec
       : DEFAULT_SHOT_CHARGE_SEC;
-    const awfulEarlyEnd = Number.isFinite(ds?.awfulEarlyEnd) ? ds.awfulEarlyEnd : DEFAULT_AWFUL_EARLY_END;
-    const greenStart = Number.isFinite(ds?.greenZoneStart) ? ds.greenZoneStart : DEFAULT_GREEN_START;
-    const greenEnd = Number.isFinite(ds?.greenZoneEnd) ? ds.greenZoneEnd : DEFAULT_GREEN_END;
-    const overcharge = Number.isFinite(ds?.overchargeThreshold) ? ds.overchargeThreshold : DEFAULT_OVERCHARGE;
-
-    if (this.el.chargeAwfulEarlyBand) {
-      this.el.chargeAwfulEarlyBand.style.left = '0%';
-      this.el.chargeAwfulEarlyBand.style.width = `${Math.max(2, awfulEarlyEnd * 100).toFixed(1)}%`;
-    }
-    if (this.el.chargeYellowEarlyBand) {
-      this.el.chargeYellowEarlyBand.style.left = `${(awfulEarlyEnd * 100).toFixed(1)}%`;
-      this.el.chargeYellowEarlyBand.style.width = `${Math.max(0, (greenStart - awfulEarlyEnd) * 100).toFixed(1)}%`;
-    }
-    if (this.el.chargeGreenBand) {
-      this.el.chargeGreenBand.style.left = `${(greenStart * 100).toFixed(1)}%`;
-      this.el.chargeGreenBand.style.width = `${Math.max(2, (greenEnd - greenStart) * 100).toFixed(1)}%`;
-    }
-    if (this.el.chargeYellowLateBand) {
-      this.el.chargeYellowLateBand.style.left = `${(greenEnd * 100).toFixed(1)}%`;
-      this.el.chargeYellowLateBand.style.width = `${Math.max(0, (overcharge - greenEnd) * 100).toFixed(1)}%`;
-    }
-    if (this.el.chargeLateBand) {
-      this.el.chargeLateBand.style.left = `${(overcharge * 100).toFixed(1)}%`;
-      this.el.chargeLateBand.style.width = `${Math.max(2, (1 - overcharge) * 100).toFixed(1)}%`;
-    }
 
     const ownsBall = Boolean(interpState.ball && interpState.ball.owner === localPlayerId);
     const chargeSec = inputShootHeld ? (inputChargeSec || 0) : (localPlayer.charge || 0);
-    const isCharging = ownsBall && (inputShootHeld || chargeSec > 0.02);
-    const nowMs = performance.now();
-    const isFlashing = !isCharging && nowMs < this._shotFlash.untilMs;
+    const isCharging = (Boolean(inputShootHeld) && Boolean(canKick)) || (!inputShootHeld && ownsBall && chargeSec > 0.02);
 
-    this.el.chargeWrap.classList.toggle('hidden', !isCharging && !isFlashing);
-    if (isFlashing) {
-      const f = this._shotFlash;
-      const isGreen = f.quality === 'green';
-      const isYellow = f.quality === 'yellow';
-      const cls = isGreen ? 'flash-green' : (isYellow ? 'flash-yellow' : 'flash-blunder');
-      this.el.chargeWrap.className = `charge-wrap ${cls}`;
-      this.el.chargeFill.style.width = '100%';
-      this.el.chargeNeedle.style.left = isGreen
-        ? `${(((greenStart + greenEnd) * 0.5) * 100).toFixed(1)}%`
-        : isYellow
-          ? `${(((f.label === 'SLIGHT LATE' ? (greenEnd + overcharge) : (awfulEarlyEnd + greenStart)) * 0.5) * 100).toFixed(1)}%`
-          : '98%';
-      this.el.chargePct.textContent = isGreen ? '✓' : (isYellow ? '~' : '✕');
-      if (this.el.chargeTypeBadge) {
-        const badgeType = isGreen ? 'type-green' : (isYellow ? 'type-yellow' : 'type-blunder');
-        const badgeText = isGreen ? 'GREEN!' : (isYellow ? (f.label || 'EARLY') : (f.label || 'WHIFF!'));
-        this.el.chargeTypeBadge.className = `shot-badge ${badgeType}`;
-        this.el.chargeTypeBadge.textContent = badgeText;
-      }
-      this.el.chargeLabel.textContent = isGreen
-        ? (f.label || 'PERFECT RELEASE!')
-        : isYellow
-          ? (f.label === 'SLIGHT LATE' ? 'SO CLOSE — SLIGHT LATE' : 'ALMOST GREEN!')
-          : (f.label || 'COMEDY BLUNDER!');
-      return;
+    this.el.chargeWrap.classList.toggle('hidden', !isCharging);
+    if (!isCharging) return;
+
+    const shotType = SHOT_TYPE_LABELS[inputShotType]
+      ? inputShotType
+      : (SHOT_TYPE_LABELS[localPlayer.shotType] ? localPlayer.shotType : 'power');
+    const isLob = shotType === 'lob' || shotType === 'chip';
+    const rawCurve = inputShootHeld
+      ? (Number.isFinite(inputCurveDir) ? inputCurveDir : 0)
+      : (Number.isFinite(localPlayer.curveDir) ? localPlayer.curveDir : 0);
+    const curveDir = Math.max(-5, Math.min(5, Math.round(rawCurve)));
+    const ratio = Math.max(0, Math.min(1, chargeSec / maxChargeSec));
+    const pct = Math.round(ratio * 100);
+    const barStyle = resolveShotBarStyle(ratio, curveDir, isLob, isMegaReady);
+
+    let wrapCls = 'type-power';
+    let badgeCls = 'type-power';
+    let badgeText = 'POWER';
+    let labelText = 'SHOT POWER';
+
+    if (barStyle.isMega) {
+      wrapCls = 'mega';
+      badgeCls = 'type-mega';
+      badgeText = 'MEGA!';
+      labelText = 'MEGA SHOT!';
+    } else if (isLob) {
+      wrapCls = 'type-lob';
+      badgeCls = 'type-lob';
+      badgeText = 'LOB';
+      labelText = 'SHOT POWER';
+    } else if (curveDir < 0) {
+      wrapCls = 'type-curler';
+      badgeCls = 'type-curler';
+      badgeText = `CURVE L${Math.abs(curveDir)}`;
+      labelText = 'SHOT POWER';
+    } else if (curveDir > 0) {
+      wrapCls = 'type-trivela';
+      badgeCls = 'type-trivela';
+      badgeText = `CURVE R${curveDir}`;
+      labelText = 'SHOT POWER';
     }
 
-    if (isCharging) {
-      const shotType = SHOT_TYPE_LABELS[inputShotType] ? inputShotType : (SHOT_TYPE_LABELS[localPlayer.shotType] ? localPlayer.shotType : 'power');
-      const ratio = Math.max(0, Math.min(1, chargeSec / maxChargeSec));
-      const inAwfulEarly = ratio < awfulEarlyEnd;
-      const inGreen = ratio >= greenStart && ratio <= greenEnd;
-      const isLate = ratio >= overcharge;
-      const inYellow = !inAwfulEarly && !inGreen && !isLate;
-      const isMegaActive = isMegaReady && shotType === 'power';
-      const pct = Math.round(ratio * 100);
+    this.el.chargeWrap.className = `charge-wrap ${wrapCls}`;
+    this.el.chargeFill.style.width = `${(ratio * 100).toFixed(1)}%`;
+    this.el.chargeFill.style.background = barStyle.background;
+    this.el.chargeFill.style.boxShadow = barStyle.shadow;
+    this.el.chargePct.textContent = `${pct}%`;
 
-      this.el.chargeWrap.className = `charge-wrap type-${shotType}`
-        + (inAwfulEarly ? ' in-danger' : '')
-        + (inYellow ? ' in-yellow' : '')
-        + (inGreen ? ' in-green' : '')
-        + (isLate ? ' flash-late' : '')
-        + (isMegaActive && inGreen ? ' mega' : '');
-      this.el.chargeFill.style.width = `${(ratio * 100).toFixed(1)}%`;
-      this.el.chargeNeedle.style.left = `${(ratio * 100).toFixed(1)}%`;
-      this.el.chargePct.textContent = `${pct}%`;
-
-      if (this.el.chargeTypeBadge) {
-        const badgeCls = isMegaActive ? 'type-mega' : `type-${shotType}`;
-        this.el.chargeTypeBadge.className = `shot-badge ${badgeCls}`;
-        this.el.chargeTypeBadge.textContent = isMegaActive ? 'MEGA!' : (SHOT_TYPE_LABELS[shotType] || 'POWER');
-      }
-
-      if (isLate) {
-        this.el.chargeLabel.textContent = 'TOO LATE — DANGER!';
-      } else if (inAwfulEarly) {
-        this.el.chargeLabel.textContent = 'HOLD! TOO EARLY!';
-      } else if (inGreen && isMegaActive) {
-        this.el.chargeLabel.textContent = '🔥 RELEASE MEGA!';
-      } else if (inGreen) {
-        this.el.chargeLabel.textContent = 'RELEASE GREEN!';
-      } else if (ratio > greenEnd) {
-        this.el.chargeLabel.textContent = 'SLIGHT LATE · RELEASE!';
-      } else if (inputAimZ < -0.25) {
-        this.el.chargeLabel.textContent = '▲ TOP CORNER';
-      } else if (inputAimZ > 0.25) {
-        this.el.chargeLabel.textContent = '▼ LOW CORNER';
-      } else {
-        this.el.chargeLabel.textContent = 'PUSH INTO GREEN!';
-      }
+    if (this.el.chargeTypeBadge) {
+      this.el.chargeTypeBadge.className = `shot-badge ${badgeCls}`;
+      this.el.chargeTypeBadge.textContent = badgeText;
     }
+    this.el.chargeLabel.textContent = labelText;
   }
 
   triggerScreenFlash(mode = 'banger') {

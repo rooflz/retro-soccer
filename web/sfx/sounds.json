@@ -169,6 +169,21 @@
       "file": "blunder_trickle.mp3",
       "volume": 0.85,
       "synth": { "type": "blunder_trickle", "freq": 240, "endFreq": 95, "duration": 0.34, "gain": 0.52 }
+    },
+    "ragdoll": {
+      "file": "ragdoll.mp3",
+      "volume": 0.88,
+      "synth": { "type": "ragdoll_flop", "freq": 175, "endFreq": 52, "duration": 0.34, "gain": 0.56 }
+    },
+    "jump": {
+      "file": "jump.mp3",
+      "volume": 0.78,
+      "synth": { "type": "jump_hop", "freq": 240, "endFreq": 560, "duration": 0.17, "gain": 0.44 }
+    },
+    "header": {
+      "file": "header.mp3",
+      "volume": 0.88,
+      "synth": { "type": "header_thump", "freq": 290, "endFreq": 95, "duration": 0.14, "gain": 0.58 }
     }
   }
 }

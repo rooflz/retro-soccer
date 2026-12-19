@@ -22,7 +22,7 @@ import (
 )
 
 const (
-	maxMessageBytes = 1024
+	maxMessageBytes = 2048
 	pongWait        = 90 * time.Second
 	pingPeriod      = 20 * time.Second
 	writeWait       = 10 * time.Second

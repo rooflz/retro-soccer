@@ -6,8 +6,8 @@ const MAX_INTERP_MS = 200;
 const MAX_SNAPSHOTS = 12;
 const MAX_EXTRAP_MS = 80;
 const MAX_PENDING_INPUTS = 60;
-const HARD_SNAP_DIST = 3.0;
-const ERROR_DECAY_RATE = 16.0;
+const HARD_SNAP_DIST = 4.5;
+const ERROR_DECAY_RATE = 14.0;
 const FIXED_INPUT_DT = 1 / 30;
 
 function parseInterpDelayMs() {
@@ -33,11 +33,11 @@ function lerpAngle(a, b, t) {
   return a + diff * t;
 }
 
-function clampToPitch(x, z, radius, cfg) {
-  const pitch = cfg?.pitch;
-  const halfLen = pitch?.halfLength ?? 24.0;
-  const halfWid = pitch?.halfWidth ?? 14.0;
-  const bevel = pitch?.cornerBevel ?? 4.0;
+function clampToPitch(x, z, radius, cfg, mapPitch = null) {
+  const pitch = mapPitch || cfg?.pitch;
+  const halfLen = pitch?.halfLength ?? 90.0;
+  const halfWid = pitch?.halfWidth ?? 56.0;
+  const bevel = pitch?.cornerBevel ?? 5.0;
   const r = radius ?? 0.85;
 
   let cx = Math.min(halfLen - r, Math.max(-(halfLen - r), x));
@@ -59,22 +59,32 @@ function clampToPitch(x, z, radius, cfg) {
   return { x: cx, z: cz };
 }
 
+function lerpIfNumber(a, b, t) {
+  if (typeof a === 'number' && typeof b === 'number' && Number.isFinite(a) && Number.isFinite(b)) {
+    return lerp(a, b, t);
+  }
+  return b ?? a ?? 0;
+}
+
 function canPredictState(stateName) {
+  // Defer local XZ prediction during RAGDOLL, STUNNED, SLIDING, BELLY_FLOP, etc.
   return stateName === 'NORMAL' || stateName === 'JOCKEY';
 }
 
-function stepPredictedMotion(state, input, dt, cfg, isOnFire, turboAvail, isJockeying = false) {
+function stepPredictedMotion(state, input, dt, cfg, isOnFire, turboAvail, isJockeying = false, mapPitch = null, isCharging = false) {
   const playerCfg = cfg?.player;
-  const accel = playerCfg?.accel ?? 75.0;
+  const accel = playerCfg?.accel ?? 65.0;
   const baseRun = playerCfg?.runSpeed ?? 12.5;
-  const baseTurbo = playerCfg?.turboSpeed ?? 19.0;
+  const baseTurbo = playerCfg?.turboSpeed ?? 18.5;
   const friction = playerCfg?.friction ?? 0.84;
   const radius = playerCfg?.radius ?? 0.85;
 
   const fireMult = isOnFire ? 1.2 : 1.0;
   const jockeyMult = isJockeying ? 0.74 : 1.0;
-  const usingTurbo = !isJockeying && Boolean(input.turbo) && (isOnFire || turboAvail > 1.0);
-  const maxSpeed = (usingTurbo ? baseTurbo : baseRun) * fireMult * jockeyMult;
+  const usingTurbo = !isJockeying && !isCharging && Boolean(input.turbo) && (isOnFire || turboAvail > 1.0);
+  const maxSpeed = isCharging
+    ? baseRun * 0.82 * fireMult
+    : (usingTurbo ? baseTurbo : baseRun) * fireMult * jockeyMult;
 
   const dx = input.dx || 0;
   const dz = input.dz || 0;
@@ -99,7 +109,7 @@ function stepPredictedMotion(state, input, dt, cfg, isOnFire, turboAvail, isJock
     }
   }
 
-  const next = clampToPitch(state.x + state.vx * dt, state.z + state.vz * dt, radius, cfg);
+  const next = clampToPitch(state.x + state.vx * dt, state.z + state.vz * dt, radius, cfg, mapPitch);
   state.x = next.x;
   state.z = next.z;
 }
@@ -118,10 +128,12 @@ export class NetClient {
     this.pendingInputs = [];
 
     this.latestConfig = null;
+    this.latestMapPitch = null;
     this.latestPhase = 'WARMUP';
     this.latestLocalState = 'NORMAL';
     this.latestLocalFire = false;
     this.latestLocalTurbo = 100;
+    this.latestLocalCharging = false;
     this._lastInterpTimeMs = 0;
 
     // Local prediction & reconciliation state
@@ -147,6 +159,16 @@ export class NetClient {
 
   setAuthToken(token) {
     this.authToken = typeof token === 'string' ? token : '';
+  }
+
+  setLocalPlayerId(id) {
+    const nextId = typeof id === 'string' ? id : '';
+    if (this.playerId === nextId) return;
+    this.playerId = nextId;
+    this.pendingInputs = [];
+    this.pred.initialized = false;
+    this.pred.errorX = 0;
+    this.pred.errorZ = 0;
   }
 
   isConnected() {
@@ -244,7 +266,7 @@ export class NetClient {
     return this._send(msg);
   }
 
-  sendInput(frame, dtSec = FIXED_INPUT_DT) {
+  sendInput(frame, dtSec = FIXED_INPUT_DT, isCharging = false) {
     if (!this.isConnected() || !this.playerId) return false;
 
     const seq = (this.seq + 1) >>> 0;
@@ -267,18 +289,32 @@ export class NetClient {
       shootReleased: Boolean(frame.shootReleased),
       chargeTime: Number.isFinite(frame.chargeTime) ? Number(frame.chargeTime.toFixed(3)) : 0,
       shotType: typeof frame.shotType === 'string' && frame.shotType ? frame.shotType : 'power',
-      aimZ: Number.isFinite(frame.aimZ) ? Number(frame.aimZ.toFixed(3)) : 0,
-      hasAim: Boolean(frame.hasAim),
+      aimYaw: Number.isFinite(frame.aimYaw) ? Number(frame.aimYaw.toFixed(4)) : 0,
+      aimPitch: Number.isFinite(frame.aimPitch) ? Number(frame.aimPitch.toFixed(4)) : 0,
+      hasLookAim: Boolean(frame.hasLookAim),
+      curveDir: Number.isFinite(frame.curveDir) ? Math.max(-5, Math.min(5, Math.round(frame.curveDir))) : 0,
+      jumpPressed: Boolean(frame.jumpPressed),
+      lobPressed: Boolean(frame.lobPressed),
+      lobHeld: Boolean(frame.lobHeld),
+      lobReleased: Boolean(frame.lobReleased),
       passPressed: Boolean(frame.passPressed),
       tauntPressed: Boolean(frame.tauntPressed),
       jukePressed: Boolean(frame.jukePressed),
       flickPressed: Boolean(frame.flickPressed),
       slidePressed: Boolean(frame.slidePressed),
+      ragdollPressed: Boolean(frame.ragdollPressed),
+      switchPressed: Boolean(frame.switchPressed),
+      cancelPressed: Boolean(frame.cancelPressed),
       jockeyHeld,
     });
 
     if (ok && this._canPredictLocal()) {
       const isJockeying = this.latestLocalState === 'JOCKEY';
+      const charging = Boolean(
+        isCharging ||
+        frame.isCharging ||
+        (this.latestLocalCharging && (frame.shootHeld || frame.lobHeld))
+      );
       this.pendingInputs.push({
         seq: this.seq,
         dt,
@@ -286,6 +322,7 @@ export class NetClient {
         dz,
         turbo,
         jockeyHeld,
+        isCharging: charging,
       });
       if (this.pendingInputs.length > MAX_PENDING_INPUTS) {
         this.pendingInputs.splice(0, this.pendingInputs.length - MAX_PENDING_INPUTS);
@@ -299,7 +336,9 @@ export class NetClient {
           this.latestConfig,
           this.latestLocalFire,
           this.latestLocalTurbo,
-          isJockeying
+          isJockeying,
+          this.latestMapPitch,
+          charging
         );
       }
     }
@@ -342,6 +381,11 @@ export class NetClient {
         if (msg.config) {
           this.latestConfig = msg.config;
         }
+        if (msg.map?.pitch) {
+          this.latestMapPitch = msg.map.pitch;
+        } else if (msg.config?.pitch) {
+          this.latestMapPitch = msg.config.pitch;
+        }
         if (this.latestPhase === 'COUNTDOWN' || this.latestPhase === 'POSTMATCH') {
           this.pendingInputs = [];
           this.pred.errorX = 0;
@@ -374,7 +418,7 @@ export class NetClient {
       t: snap.t ?? 0,
       clock: snap.clock ?? 0,
       score: Array.isArray(snap.score) ? [snap.score[0] ?? 0, snap.score[1] ?? 0] : [0, 0],
-      ball: snap.ball || { x: 0, y: 0.6, z: 0, vx: 0, vy: 0, vz: 0, owner: '', mega: false, fire: false, radius: 0.6, spinY: 0, shotType: 'power', perfect: false },
+      ball: snap.ball || { x: 0, y: 0.34, z: 0, vx: 0, vy: 0, vz: 0, owner: '', mega: false, fire: false, radius: 0.34, spinY: 0, shotType: 'power', perfect: false },
       players: Array.isArray(snap.players) ? snap.players : [],
       goalies: Array.isArray(snap.goalies) ? snap.goalies : [],
       receivedAt,
@@ -395,6 +439,7 @@ export class NetClient {
     this.latestLocalState = auth.state || 'NORMAL';
     this.latestLocalFire = Boolean(auth.fire);
     this.latestLocalTurbo = auth.turbo ?? 100;
+    this.latestLocalCharging = (Number(auth.charge) || 0) > 0;
 
     // Discard inputs acknowledged by server (uint32 wrap-safe)
     const ackSeq = auth.ackSeq >>> 0;
@@ -442,7 +487,17 @@ export class NetClient {
     const isJockeying = this.latestLocalState === 'JOCKEY';
     for (let i = 0; i < this.pendingInputs.length; i++) {
       const inp = this.pendingInputs[i];
-      stepPredictedMotion(rec, inp, inp.dt, this.latestConfig, this.latestLocalFire, this.latestLocalTurbo, isJockeying);
+      stepPredictedMotion(
+        rec,
+        inp,
+        inp.dt,
+        this.latestConfig,
+        this.latestLocalFire,
+        this.latestLocalTurbo,
+        isJockeying,
+        this.latestMapPitch,
+        Boolean(inp.isCharging)
+      );
     }
 
     const errX = prevVisualX - rec.x;
@@ -546,7 +601,8 @@ export class NetClient {
 
   _extrapolateSnapshot(s, extrapSec) {
     const cfg = this.latestConfig;
-    const ballR = s.ball.radius ?? cfg?.dribbleAndShot?.ballRadius ?? 0.6;
+    const mapPitch = this.latestMapPitch;
+    const ballR = s.ball.radius ?? cfg?.dribbleAndShot?.ballRadius ?? 0.34;
     const playerR = cfg?.player?.radius ?? 0.85;
     const goalieR = cfg?.goalie?.radius ?? 1.0;
 
@@ -554,7 +610,8 @@ export class NetClient {
       s.ball.x + (s.ball.vx || 0) * extrapSec,
       s.ball.z + (s.ball.vz || 0) * extrapSec,
       ballR,
-      cfg
+      cfg,
+      mapPitch
     );
 
     const ball = {
@@ -569,11 +626,13 @@ export class NetClient {
         p.x + (p.vx || 0) * extrapSec,
         p.z + (p.vz || 0) * extrapSec,
         playerR,
-        cfg
+        cfg,
+        mapPitch
       );
       return {
         ...p,
         x: clamped.x,
+        y: Math.max(0, (p.y ?? 0) + (p.vy || 0) * extrapSec),
         z: clamped.z,
       };
     });
@@ -583,7 +642,8 @@ export class NetClient {
         g.x + (g.vx || 0) * extrapSec,
         g.z + (g.vz || 0) * extrapSec,
         goalieR,
-        cfg
+        cfg,
+        mapPitch
       );
       return {
         ...g,
@@ -632,10 +692,19 @@ export class NetClient {
       return {
         ...p1,
         x: lerp(p0.x, p1.x, alpha),
+        y: lerp(p0.y ?? 0, p1.y ?? 0, alpha),
         z: lerp(p0.z, p1.z, alpha),
+        vy: lerp(p0.vy ?? 0, p1.vy ?? 0, alpha),
         rot: lerpAngle(p0.rot || 0, p1.rot || 0, alpha),
         turbo: lerp(p0.turbo ?? p1.turbo, p1.turbo ?? 0, alpha),
         super: lerp(p0.super ?? p1.super, p1.super ?? 0, alpha),
+        ragdoll: lerpIfNumber(p0.ragdoll, p1.ragdoll, alpha),
+        ragdollSpin: lerpIfNumber(p0.ragdollSpin, p1.ragdollSpin, alpha),
+        curveDir: p1.curveDir ?? 0,
+        aimYaw: (Number.isFinite(p0.aimYaw) && Number.isFinite(p1.aimYaw))
+          ? lerpAngle(p0.aimYaw, p1.aimYaw, alpha)
+          : (p1.aimYaw ?? p0.aimYaw ?? 0),
+        aimPitch: lerpIfNumber(p0.aimPitch, p1.aimPitch, alpha),
         aimZ: lerp(p0.aimZ ?? p1.aimZ ?? 0, p1.aimZ ?? 0, alpha),
         shotType: p1.shotType || 'power',
       };

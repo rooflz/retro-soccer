@@ -6,11 +6,12 @@ import (
 	"math/rand/v2"
 
 	"cage-jam/internal/config"
+	"cage-jam/internal/maps"
 	"cage-jam/internal/protocol"
 )
 
 const (
-	goalDepth             = 2.5
+	defaultGoalDepth         = 3.8
 	goalPostRadius        = 0.25
 	goalExplosionRadius   = 14.0
 	goalShockwaveSpeed    = 24.0
@@ -18,15 +19,13 @@ const (
 	bangerShockwaveSpeed  = 30.0
 	goalShockwaveStun     = 0.5
 	assistWindowSec       = 4.0
-	megaShotMinNormCharge    = 0.60
-	megaShotMaxNormCharge    = 0.96
-	oneTimerWindowSec       = 0.45
+	megaShotMinNormCharge    = 0.70
+	oneTimerWindowSec        = 0.45
 	selfFlickVolleyWindowSec = 0.85
-	trivelaRampTimeSec      = 0.14
-	maxOverchargeNorm     = 1.05
-	onFireSpeedMult       = 1.20
-	onFireShotMult        = 1.25
-	playerTurnRateRad     = 14.0
+	trivelaRampTimeSec       = 0.14
+	onFireSpeedMult          = 1.20
+	onFireShotMult           = 1.25
+	playerTurnRateRad        = 14.0
 )
 
 var goalBanners = []string{
@@ -84,10 +83,17 @@ type Player struct {
 	IsBoss            bool
 	IsHost            bool
 	X                 float64
+	Y                 float64
 	Z                 float64
 	VX                float64
+	VY                float64
 	VZ                float64
 	Rot               float64 // Facing angle in radians: atan2(dx, dz), so forward is (sin(Rot), cos(Rot)).
+	AimYaw            float64
+	AimPitch          float64
+	CurveDir          int
+	Ragdoll           bool
+	RagdollSpin       float64
 	State             string
 	Turbo             float64
 	TurboRegenDelay   float64
@@ -96,6 +102,7 @@ type Player struct {
 	OnFire            bool
 	Charge            float64
 	Charging          bool
+	LobCharging       bool
 	AimZ              float64
 	ShotType          string
 	Taunt             float64
@@ -104,37 +111,50 @@ type Player struct {
 	PickupCooldown    float64
 	ShoveCooldown     float64
 	DiveTimer         float64
-	DiveDirX            float64
-	DiveDirZ            float64
-	DiveHitSomething    bool
-	SkillTimer          float64
-	JukeCooldown        float64
-	FlickCooldown       float64
-	SlideCooldown       float64
-	SkillDirX           float64
-	SkillDirZ           float64
-	SlideHitSomething   bool
+	DiveDirX          float64
+	DiveDirZ          float64
+	DiveHitSomething  bool
+	SkillTimer        float64
+	JukeCooldown      float64
+	FlickCooldown     float64
+	SlideCooldown     float64
+	SkillDirX         float64
+	SkillDirZ         float64
+	SlideHitSomething bool
 	AnkleBreakTriggered bool
 	BowlingActive       bool
 	BowlingAttackerID   string
 	BowlingHitIDs       map[string]bool
 
-	LastInput               protocol.InputMsg
-	HasPendingShootPressed  bool
-	HasPendingShootReleased bool
-	HasPendingPassPressed   bool
-	HasPendingTauntPressed  bool
-	HasPendingJukePressed   bool
-	HasPendingFlickPressed  bool
-	HasPendingSlidePressed  bool
-	AckSeq                  uint32
+	// Player AI / control-switch metadata.
+	IsBot                 bool
+	BotChargeTarget       float64
+	BotActionCooldown     float64
+	PendingSwitchTargetID string
+
+	LastInput                protocol.InputMsg
+	HasPendingShootPressed   bool
+	HasPendingShootReleased  bool
+	HasPendingPassPressed    bool
+	HasPendingTauntPressed   bool
+	HasPendingJukePressed    bool
+	HasPendingFlickPressed   bool
+	HasPendingSlidePressed   bool
+	HasPendingJumpPressed    bool
+	HasPendingLobPressed     bool
+	HasPendingLobReleased    bool
+	HasPendingRagdollPressed bool
+	HasPendingCancelPressed  bool
+	HasPendingSwitchPressed  bool
+	AckSeq                   uint32
 
 	Stats PlayerStats
 }
 
-// Sim runs the deterministic 2.5D arcade soccer simulation without timers or goroutines.
+// Sim runs the deterministic 3D arcade soccer simulation without timers or goroutines.
 type Sim struct {
 	Cfg               config.GameplayConfig
+	ActiveMap         maps.MapDef
 	Phase             string
 	Tick              uint64
 	SimTime           float64
@@ -152,36 +172,73 @@ type Sim struct {
 	playerByID map[string]*Player
 	Goalies    [2]*Goalie
 
-	EmitEvent     func(protocol.EventMsg)
-	OnPhaseChange func()
+	EmitEvent              func(protocol.EventMsg)
+	OnPhaseChange          func()
+	OnRequestControlSwitch func(fromPlayerID, toBotID string)
 }
 
 // NewSim constructs a new simulation initialized in WARMUP phase.
 func NewSim(cfg config.GameplayConfig) *Sim {
 	s := &Sim{
 		Cfg:               cfg.Clone(),
+		ActiveMap:         maps.DefaultStadium(),
 		Phase:             protocol.PhaseWarmup,
 		Clock:             cfg.Match.DurationSeconds,
 		LastCountdownSent: -1,
 		StreakTeam:        -1,
-		Players:           make([]*Player, 0, 4),
-		playerByID:        make(map[string]*Player, 4),
+		Players:           make([]*Player, 0, 8),
+		playerByID:        make(map[string]*Player, 8),
 	}
 	s.resetGoalies()
 	s.ResetBallToCenter()
 	return s
 }
 
-// AddPlayer adds a player to the simulation and positions them on their team's half.
+// SetMap assigns the active map definition (obstacles, spawns, metadata) for the simulation.
+func (s *Sim) SetMap(m maps.MapDef) {
+	m.ValidateAndClamp()
+	s.ActiveMap = m.Clone()
+}
+
+func (s *Sim) goalDepth() float64 {
+	if s.Cfg.Pitch.GoalDepth > 0 {
+		return s.Cfg.Pitch.GoalDepth
+	}
+	return defaultGoalDepth
+}
+
+func (s *Sim) spawnPosFor(team, idx int) (x, z, rot float64) {
+	rot = math.Pi / 2
+	spawns := s.ActiveMap.SpawnPoints.Team0
+	sign := -1.0
+	if team == 1 {
+		rot = -math.Pi / 2
+		spawns = s.ActiveMap.SpawnPoints.Team1
+		sign = 1.0
+	}
+	if idx >= 0 && idx < len(spawns) {
+		x, z = spawns[idx][0], spawns[idx][1]
+	} else {
+		row := idx / 2
+		col := idx % 2
+		x = sign * (18.0 + float64(row)*14.0)
+		if col == 0 {
+			z = -7.0 * float64(row+1)
+		} else {
+			z = 7.0 * float64(row+1)
+		}
+	}
+	maxX := math.Max(1.0, s.Cfg.Pitch.HalfLength-1.5)
+	maxZ := math.Max(1.0, s.Cfg.Pitch.HalfWidth-1.5)
+	x = clampFloat(x, -maxX, maxX)
+	z = clampFloat(z, -maxZ, maxZ)
+	return x, z, rot
+}
+
+// AddPlayer adds a player to the simulation and positions them at their team's spawn point.
 func (s *Sim) AddPlayer(id, name string, team int, hat string) *Player {
 	if team != 0 && team != 1 {
 		team = 0
-	}
-	rot := math.Pi / 2
-	x := -8.0
-	if team == 1 {
-		rot = -math.Pi / 2
-		x = 8.0
 	}
 	sameTeamCount := 0
 	for _, existing := range s.Players {
@@ -189,14 +246,7 @@ func (s *Sim) AddPlayer(id, name string, team int, hat string) *Player {
 			sameTeamCount++
 		}
 	}
-	z := 0.0
-	if sameTeamCount > 0 {
-		if sameTeamCount%2 == 1 {
-			z = -3.5 * float64((sameTeamCount+1)/2)
-		} else {
-			z = 3.5 * float64(sameTeamCount/2)
-		}
-	}
+	x, z, rot := s.spawnPosFor(team, sameTeamCount)
 
 	p := &Player{
 		ID:            id,
@@ -204,8 +254,11 @@ func (s *Sim) AddPlayer(id, name string, team int, hat string) *Player {
 		Team:          team,
 		Hat:           hat,
 		X:             x,
+		Y:             0,
 		Z:             z,
 		Rot:           rot,
+		AimYaw:        rot,
+		AimPitch:      0,
 		State:         protocol.StateNormal,
 		Turbo:         s.Cfg.Player.TurboMax,
 		BowlingHitIDs: make(map[string]bool),
@@ -246,7 +299,16 @@ func (s *Sim) SetInput(playerID string, msg protocol.InputMsg) {
 	msg.DZ = dz
 	msg.ChargeTime = clampFloat(sanitizeFloat(msg.ChargeTime), 0, s.Cfg.DribbleAndShot.ShotChargeTimeSec)
 	msg.AimZ = clampFloat(sanitizeFloat(msg.AimZ), -1.25, 1.25)
+	msg.AimYaw = sanitizeFloat(msg.AimYaw)
+	msg.AimPitch = clampFloat(sanitizeFloat(msg.AimPitch), -0.35, 0.55)
+	msg.CurveDir = clampInt(msg.CurveDir, -5, 5)
 	msg.ShotType = normalizeShotType(msg.ShotType)
+
+	if msg.HasLookAim {
+		p.AimYaw = msg.AimYaw
+		p.AimPitch = msg.AimPitch
+	}
+	p.CurveDir = msg.CurveDir
 
 	if msg.ShootPressed {
 		p.HasPendingShootPressed = true
@@ -268,6 +330,24 @@ func (s *Sim) SetInput(playerID string, msg protocol.InputMsg) {
 	}
 	if msg.SlidePressed {
 		p.HasPendingSlidePressed = true
+	}
+	if msg.JumpPressed {
+		p.HasPendingJumpPressed = true
+	}
+	if msg.LobPressed {
+		p.HasPendingLobPressed = true
+	}
+	if msg.LobReleased {
+		p.HasPendingLobReleased = true
+	}
+	if msg.RagdollPressed {
+		p.HasPendingRagdollPressed = true
+	}
+	if msg.CancelPressed {
+		p.HasPendingCancelPressed = true
+	}
+	if msg.SwitchPressed {
+		p.HasPendingSwitchPressed = true
 	}
 
 	p.LastInput = msg
@@ -298,25 +378,27 @@ func (s *Sim) ResetForKickoff() {
 	}
 	for team := 0; team < 2; team++ {
 		list := teamPlayers[team]
-		x := -10.0
-		rot := math.Pi / 2
-		if team == 1 {
-			x = 10.0
-			rot = -math.Pi / 2
-		}
 		for i, p := range list {
-			z := (float64(i) - float64(len(list)-1)/2.0) * 3.5
+			x, z, rot := s.spawnPosFor(team, i)
 			p.X = x
+			p.Y = 0
 			p.Z = z
 			p.VX = 0
+			p.VY = 0
 			p.VZ = 0
 			p.Rot = rot
+			p.AimYaw = rot
+			p.AimPitch = 0
+			p.CurveDir = 0
+			p.Ragdoll = false
+			p.RagdollSpin = 0
 			p.State = protocol.StateNormal
 			p.Turbo = s.Cfg.Player.TurboMax
 			p.TurboRegenDelay = 0
 			p.Stun = 0
 			p.Charge = 0
 			p.Charging = false
+			p.LobCharging = false
 			p.AimZ = 0
 			p.ShotType = ""
 			p.Taunt = 0
@@ -343,6 +425,15 @@ func (s *Sim) ResetForKickoff() {
 			p.HasPendingJukePressed = false
 			p.HasPendingFlickPressed = false
 			p.HasPendingSlidePressed = false
+			p.HasPendingJumpPressed = false
+			p.HasPendingLobPressed = false
+			p.HasPendingLobReleased = false
+			p.HasPendingRagdollPressed = false
+			p.HasPendingCancelPressed = false
+			p.HasPendingSwitchPressed = false
+			p.BotChargeTarget = 0
+			p.BotActionCooldown = 0
+			p.PendingSwitchTargetID = ""
 		}
 	}
 	s.resetGoalies()
@@ -406,6 +497,7 @@ func (s *Sim) Step(dt float64) {
 		// No clock countdown during overtime or warmup.
 	}
 
+	s.updateBots(dt)
 	s.updatePlayers(dt)
 	s.updateGoalies(dt)
 	s.resolvePlayerPairCollisions()
@@ -421,22 +513,30 @@ func (s *Sim) Snapshot() protocol.SnapshotMsg {
 	players := make([]protocol.PlayerSnap, len(s.Players))
 	for i, p := range s.Players {
 		players[i] = protocol.PlayerSnap{
-			ID:       p.ID,
-			X:        p.X,
-			Z:        p.Z,
-			VX:       p.VX,
-			VZ:       p.VZ,
-			Rot:      p.Rot,
-			State:    p.State,
-			Turbo:    p.Turbo,
-			Super:    p.Super,
-			Stun:     p.Stun,
-			Fire:     p.OnFire,
-			Charge:   p.Charge,
-			Taunt:    p.Taunt,
-			AckSeq:   p.AckSeq,
-			AimZ:     p.AimZ,
-			ShotType: p.ShotType,
+			ID:          p.ID,
+			X:           p.X,
+			Y:           p.Y,
+			Z:           p.Z,
+			VX:          p.VX,
+			VY:          p.VY,
+			VZ:          p.VZ,
+			Rot:         p.Rot,
+			State:       p.State,
+			Turbo:       p.Turbo,
+			Super:       p.Super,
+			Stun:        p.Stun,
+			Fire:        p.OnFire,
+			Charge:      p.Charge,
+			Taunt:       p.Taunt,
+			AckSeq:      p.AckSeq,
+			AimZ:        p.AimZ,
+			ShotType:    p.ShotType,
+			Ragdoll:     p.Ragdoll,
+			RagdollSpin: p.RagdollSpin,
+			CurveDir:    p.CurveDir,
+			AimYaw:      p.AimYaw,
+			AimPitch:    p.AimPitch,
+			IsBot:       p.IsBot,
 		}
 	}
 
@@ -531,7 +631,8 @@ func (s *Sim) stepCountdown(dt float64) {
 }
 
 func (s *Sim) stepGoalCelebration(dt float64) {
-	// Late Hits window: players, turbo, shoves, dives, bowling, taunts, and goalies stay 100% live.
+	// Late Hits window: players, bots, turbo, shoves, dives, bowling, taunts, and goalies stay 100% live.
+	s.updateBots(dt)
 	s.updatePlayers(dt)
 	s.updateGoalies(dt)
 	s.resolvePlayerPairCollisions()
@@ -598,6 +699,12 @@ func (s *Sim) clearPendingEdges() {
 		p.HasPendingJukePressed = false
 		p.HasPendingFlickPressed = false
 		p.HasPendingSlidePressed = false
+		p.HasPendingJumpPressed = false
+		p.HasPendingLobPressed = false
+		p.HasPendingLobReleased = false
+		p.HasPendingRagdollPressed = false
+		p.HasPendingCancelPressed = false
+		p.HasPendingSwitchPressed = false
 	}
 }
 
@@ -628,9 +735,18 @@ func (s *Sim) updatePlayers(dt float64) {
 			p.SlideCooldown = math.Max(0, p.SlideCooldown-dt)
 		}
 
+		if !p.IsBot && p.HasPendingSwitchPressed {
+			p.HasPendingSwitchPressed = false
+			s.tryManualSwitch(p)
+			if p.IsBot {
+				continue
+			}
+		}
+
 		switch p.State {
 		case protocol.StateStunned:
 			p.Charging = false
+			p.LobCharging = false
 			p.Charge = 0
 			p.AimZ = 0
 			p.ShotType = ""
@@ -650,6 +766,38 @@ func (s *Sim) updatePlayers(dt float64) {
 			if p.Stun <= 0 {
 				p.Stun = 0
 				p.State = protocol.StateNormal
+				p.Ragdoll = false
+				p.RagdollSpin = 0
+				p.BowlingActive = false
+				p.BowlingAttackerID = ""
+				clear(p.BowlingHitIDs)
+			}
+
+		case protocol.StateRagdoll:
+			p.Charging = false
+			p.LobCharging = false
+			p.Charge = 0
+			p.AimZ = 0
+			p.ShotType = ""
+			p.Ragdoll = true
+			friction := math.Max(0.92, s.Cfg.Player.Friction)
+			damp := math.Pow(friction, dt*30.0)
+			p.X += p.VX * dt
+			p.Z += p.VZ * dt
+			p.VX *= damp
+			p.VZ *= damp
+			s.clampEntityWalls(p, true)
+
+			if math.Hypot(p.VX, p.VZ) <= s.Cfg.Shove.BowlingMinSpeed {
+				p.BowlingActive = false
+			}
+
+			p.Stun -= dt
+			if p.Stun <= 0 {
+				p.Stun = 0
+				p.State = protocol.StateNormal
+				p.Ragdoll = false
+				p.RagdollSpin = 0
 				p.BowlingActive = false
 				p.BowlingAttackerID = ""
 				clear(p.BowlingHitIDs)
@@ -657,6 +805,7 @@ func (s *Sim) updatePlayers(dt float64) {
 
 		case protocol.StateBellyFlop:
 			p.Charging = false
+			p.LobCharging = false
 			p.Charge = 0
 			p.AimZ = 0
 			p.ShotType = ""
@@ -672,6 +821,8 @@ func (s *Sim) updatePlayers(dt float64) {
 			if p.Stun <= 0 {
 				p.Stun = 0
 				p.State = protocol.StateNormal
+				p.Ragdoll = false
+				p.RagdollSpin = 0
 			}
 
 		case protocol.StateDiving:
@@ -700,6 +851,7 @@ func (s *Sim) updatePlayers(dt float64) {
 				if !p.DiveHitSomething {
 					p.State = protocol.StateBellyFlop
 					p.Stun = s.Cfg.Shove.DiveWhiffRecoverySec
+					s.launchPlayerRagdoll(p, 4.5, 8.0)
 					if s.Phase != protocol.PhaseWarmup {
 						p.Stats.DiveWhiffs++
 					}
@@ -768,8 +920,8 @@ func (s *Sim) updatePlayers(dt float64) {
 				p.SlideHitSomething = true
 				p.State = protocol.StateNormal
 				p.SkillTimer = 0
-				p.VX *= 0.25
-				p.VZ *= 0.25
+				p.VX *= 0.35
+				p.VZ *= 0.35
 				continue
 			}
 
@@ -789,7 +941,7 @@ func (s *Sim) updatePlayers(dt float64) {
 			p.Charge = 0
 			p.AimZ = 0
 			p.ShotType = ""
-			friction := math.Max(0.90, s.Cfg.Player.Friction)
+			friction := 0.80
 			damp := math.Pow(friction, dt*30.0)
 			p.X += p.VX * dt
 			p.Z += p.VZ * dt
@@ -801,6 +953,8 @@ func (s *Sim) updatePlayers(dt float64) {
 			if p.Stun <= 0 {
 				p.Stun = 0
 				p.State = protocol.StateNormal
+				p.Ragdoll = false
+				p.RagdollSpin = 0
 			}
 
 		case protocol.StateJockey:
@@ -808,20 +962,119 @@ func (s *Sim) updatePlayers(dt float64) {
 
 		default: // StateNormal
 			p.State = protocol.StateNormal
+			p.Ragdoll = false
+			p.RagdollSpin = 0
 			s.updateNormalPlayer(p, dt)
 		}
+
+		// Vertical 3D jump/ragdoll gravity integration and bounce.
+		if p.Y > 0 || p.VY != 0 {
+			p.VY -= s.Cfg.Player.Gravity * dt
+			p.Y += p.VY * dt
+			if p.Y < 0 {
+				p.Y = 0
+				if p.Ragdoll && p.VY < -2.5 {
+					p.VY = -p.VY * s.Cfg.Player.RagdollBounce
+					p.RagdollSpin *= 0.65
+				} else {
+					p.VY = 0
+				}
+			}
+		}
 	}
+}
+
+func (s *Sim) launchPlayerRagdoll(p *Player, launchVY, spin float64) {
+	p.Ragdoll = true
+	if p.VY < launchVY {
+		p.VY = launchVY
+	}
+	p.RagdollSpin = spin
+}
+
+func (s *Sim) triggerManualRagdoll(p *Player) {
+	fx, fz := math.Sin(p.Rot), math.Cos(p.Rot)
+	if p.LastInput.HasLookAim {
+		fx, fz = math.Sin(p.AimYaw), math.Cos(p.AimYaw)
+		p.Rot = p.AimYaw
+	}
+	if s.Ball.Owner == p.ID {
+		s.Ball.Owner = ""
+		s.Ball.VX = p.VX*0.5 + fx*3.0
+		s.Ball.VZ = p.VZ*0.5 + fz*3.0
+		s.Ball.VY = 2.0
+		s.Ball.Mega = false
+		s.Ball.Fire = false
+		s.Ball.clearFlightState()
+		s.Ball.clearShotMeta()
+		p.PickupCooldown = 0.45
+	}
+	p.State = protocol.StateRagdoll
+	p.Ragdoll = true
+	p.Stun = s.Cfg.Player.ManualRagdollSec
+	p.VY = 7.5
+	p.VX += fx * 11.0
+	p.VZ += fz * 11.0
+	p.RagdollSpin = 14.0
+	p.Charging = false
+	p.LobCharging = false
+	p.Charge = 0
+	p.AimZ = 0
+	p.ShotType = ""
+	p.DiveTimer = 0
+	p.DiveHitSomething = false
+	p.SkillTimer = 0
+
+	s.emit(protocol.EventMsg{
+		Type:     protocol.TypeEvent,
+		Event:    protocol.EventRagdoll,
+		PlayerID: p.ID,
+		X:        p.X,
+		Z:        p.Z,
+	})
 }
 
 func (s *Sim) updateNormalPlayer(p *Player, dt float64) {
 	in := p.LastInput
 	moveMag := math.Hypot(in.DX, in.DZ)
 	ownsBall := s.Ball.Active && s.Ball.Owner == p.ID
-	if !ownsBall {
+	distBallXZ := math.Hypot(s.Ball.X-p.X, s.Ball.Z-p.Z)
+	kickReach := s.Cfg.DribbleAndShot.KickReachRadius
+	canKickFreeBall := s.Ball.Active && s.Ball.Owner == "" && !p.Ragdoll &&
+		distBallXZ <= kickReach && s.Ball.Y <= p.Y+2.4 && p.PickupCooldown <= 0
+	canChargeFreeBall := s.Ball.Active && s.Ball.Owner == "" && !p.Ragdoll &&
+		distBallXZ <= kickReach+1.2 && s.Ball.Y <= p.Y+3.0 && p.PickupCooldown <= 0
+
+	// Cancel charge (R) immediately with zero blunder.
+	if p.HasPendingCancelPressed && (p.Charging || p.LobCharging) {
 		p.Charging = false
+		p.LobCharging = false
 		p.Charge = 0
 		p.AimZ = 0
 		p.ShotType = ""
+		p.HasPendingShootReleased = false
+		p.HasPendingLobReleased = false
+	}
+
+	// Manual ragdoll flop (G) works both on-ball and off-ball.
+	if p.HasPendingRagdollPressed {
+		s.triggerManualRagdoll(p)
+		return
+	}
+
+	// 3D Jump (Space).
+	if p.HasPendingJumpPressed && p.Y <= 0.01 {
+		p.VY = s.Cfg.Player.JumpVel
+	}
+
+	if !ownsBall && !canChargeFreeBall {
+		p.Charging = false
+		p.LobCharging = false
+		p.Charge = 0
+		p.AimZ = 0
+		p.ShotType = ""
+	}
+	if !ownsBall {
 		if p.HasPendingSlidePressed {
 			if p.SlideCooldown <= 0 && s.canAffordTurbo(p, s.Cfg.Skills.SlideTurboCost) {
 				s.startSlideTackle(p)
@@ -834,14 +1087,35 @@ func (s *Sim) updateNormalPlayer(p *Player, dt float64) {
 		}
 	}
 
-	isChargingShot := ownsBall && !p.HasPendingPassPressed && (p.Charging || p.HasPendingShootPressed || in.ShootHeld || p.HasPendingShootReleased)
-	if isChargingShot {
+	var isChargingLob bool
+	var isChargingShot bool
+	if ownsBall {
+		isChargingLob = !p.HasPendingPassPressed && !p.HasPendingCancelPressed &&
+			(p.LobCharging || p.HasPendingLobPressed || in.LobHeld || (p.LobCharging && p.HasPendingLobReleased))
+		isChargingShot = !isChargingLob && !p.HasPendingPassPressed && !p.HasPendingCancelPressed &&
+			(p.Charging || p.HasPendingShootPressed || in.ShootHeld || p.HasPendingShootReleased)
+	} else if canChargeFreeBall {
+		isChargingLob = !p.HasPendingPassPressed && !p.HasPendingCancelPressed &&
+			(p.LobCharging || p.HasPendingLobPressed || in.LobHeld || (p.LobCharging && p.HasPendingLobReleased))
+		// Require ShootHeld (or active charge) for free-ball LMB pre-charging so bare ShootPressed
+		// off-ball continues to trigger Blitz Spear Dive / Quick Shove when not holding a volley.
+		isChargingShot = !isChargingLob && !p.HasPendingPassPressed && !p.HasPendingCancelPressed &&
+			(p.Charging || in.ShootHeld || p.HasPendingShootReleased)
+	}
+
+	isCharging := isChargingShot || isChargingLob
+	if isChargingLob {
+		p.LobCharging = true
+		p.Charging = false
+		p.ShotType = protocol.ShotLob
+	} else if isChargingShot {
 		p.Charging = true
+		p.LobCharging = false
 		if in.ShotType != "" {
 			p.ShotType = in.ShotType
 		} else if in.Turbo {
 			p.ShotType = protocol.ShotCurler
-		} else if p.ShotType == "" {
+		} else if p.ShotType == "" || p.ShotType == protocol.ShotLob {
 			p.ShotType = protocol.ShotPower
 		}
 		if in.HasAim {
@@ -851,9 +1125,11 @@ func (s *Sim) updateNormalPlayer(p *Player, dt float64) {
 		}
 	}
 
-	if isChargingShot && !s.isClearingShot(p) {
+	if isCharging && in.HasLookAim {
+		p.Rot = rotateToward(p.Rot, p.AimYaw, playerTurnRateRad*dt)
+	} else if isCharging && !s.isClearingShot(p) {
 		goalX := s.targetGoalX(p.Team)
-		targetZ := p.AimZ * (s.Cfg.Pitch.GoalHalfWidth - 0.35)
+		targetZ := p.AimZ * math.Max(0.1, s.Cfg.Pitch.GoalHalfWidth-(s.Cfg.DribbleAndShot.BallRadius+goalPostRadius+0.07))
 		aimDX := goalX - p.X
 		aimDZ := targetZ - p.Z
 		if math.Hypot(aimDX, aimDZ) > 1e-4 {
@@ -866,7 +1142,7 @@ func (s *Sim) updateNormalPlayer(p *Player, dt float64) {
 	}
 
 	usingTurbo := false
-	if !isChargingShot && in.Turbo && moveMag > 0.05 {
+	if !isCharging && in.Turbo && moveMag > 0.05 {
 		if p.OnFire {
 			usingTurbo = true
 			p.Turbo = s.Cfg.Player.TurboMax
@@ -894,8 +1170,8 @@ func (s *Sim) updateNormalPlayer(p *Player, dt float64) {
 	}
 
 	targetSpeed := s.Cfg.Player.RunSpeed
-	if isChargingShot {
-		targetSpeed *= 0.42
+	if isCharging {
+		targetSpeed *= 0.82
 	} else if usingTurbo {
 		targetSpeed = s.Cfg.Player.TurboSpeed
 	}
@@ -931,6 +1207,11 @@ func (s *Sim) updateNormalPlayer(p *Player, dt float64) {
 	p.Z += p.VZ * dt
 	s.clampEntityWalls(p, false)
 
+	// Refresh free-ball reach after movement so running into a volley counts cleanly.
+	distBallXZ = math.Hypot(s.Ball.X-p.X, s.Ball.Z-p.Z)
+	canKickFreeBall = s.Ball.Active && s.Ball.Owner == "" && !p.Ragdoll &&
+		distBallXZ <= kickReach && s.Ball.Y <= p.Y+2.4 && p.PickupCooldown <= 0
+
 	if p.HasPendingTauntPressed {
 		s.tryTaunt(p)
 	}
@@ -948,24 +1229,47 @@ func (s *Sim) updateNormalPlayer(p *Player, dt float64) {
 			s.performPass(p)
 			return
 		}
+	}
+
+	if isChargingLob {
+		if p.HasPendingLobPressed {
+			p.LobCharging = true
+		}
+		if in.LobHeld {
+			p.LobCharging = true
+			p.Charge = math.Min(p.Charge+dt, s.Cfg.DribbleAndShot.ShotChargeTimeSec)
+		}
+		if p.HasPendingLobReleased {
+			if ownsBall || canKickFreeBall {
+				s.performLob(p)
+			} else {
+				p.LobCharging = false
+				p.Charge = 0
+				p.ShotType = ""
+			}
+			return
+		}
+	} else if isChargingShot {
 		if p.HasPendingShootPressed {
 			p.Charging = true
 		}
 		if in.ShootHeld {
 			p.Charging = true
-			p.Charge += dt
-			maxCharge := s.Cfg.DribbleAndShot.ShotChargeTimeSec * maxOverchargeNorm
-			if p.Charge >= maxCharge && !p.HasPendingShootReleased {
-				s.performShot(p)
-				return
-			}
+			p.Charge = math.Min(p.Charge+dt, s.Cfg.DribbleAndShot.ShotChargeTimeSec)
 		}
 		if p.HasPendingShootReleased {
-			s.performShot(p)
+			if ownsBall || canKickFreeBall {
+				s.performShot(p)
+			} else {
+				p.Charging = false
+				p.Charge = 0
+				p.AimZ = 0
+				p.ShotType = ""
+			}
 			return
 		}
-	} else if !p.HasPendingSlidePressed && !in.JockeyHeld && in.ShotType != protocol.ShotChip && p.HasPendingShootPressed && p.ShoveCooldown <= 0 {
-		// Off-ball Space triggers Blitz Spear Dive (with Shift + enough turbo) or Quick Shove.
+	} else if !ownsBall && !p.HasPendingSlidePressed && !in.JockeyHeld && in.ShotType != protocol.ShotChip && p.HasPendingShootPressed && p.ShoveCooldown <= 0 {
+		// Off-ball LMB/ShootPressed triggers Blitz Spear Dive (with Shift + enough turbo) or Quick Shove.
 		canDive := in.Turbo && (p.OnFire || p.Turbo >= s.Cfg.Shove.DiveTurboCost)
 		if canDive {
 			s.startBlitzDive(p)
@@ -977,6 +1281,13 @@ func (s *Sim) updateNormalPlayer(p *Player, dt float64) {
 
 func (s *Sim) updateJockeyPlayer(p *Player, dt float64) {
 	in := p.LastInput
+	if p.HasPendingRagdollPressed {
+		s.triggerManualRagdoll(p)
+		return
+	}
+	if p.HasPendingJumpPressed && p.Y <= 0.01 {
+		p.VY = s.Cfg.Player.JumpVel
+	}
 	ownsBall := s.Ball.Active && s.Ball.Owner == p.ID
 	if ownsBall || !in.JockeyHeld {
 		p.State = protocol.StateNormal
@@ -984,6 +1295,7 @@ func (s *Sim) updateJockeyPlayer(p *Player, dt float64) {
 		return
 	}
 	p.Charging = false
+	p.LobCharging = false
 	p.Charge = 0
 	p.AimZ = 0
 	p.ShotType = ""
@@ -1253,7 +1565,6 @@ func (s *Sim) checkSlideHits(attacker *Player) bool {
 	}
 
 	// 2. Check opponent dispossession / trip (respects JUKING i-frames and HURDLING leap immunity).
-	// Note: Slide Tackle does NOT flatten goalies.
 	for _, victim := range s.Players {
 		if !s.canHitPlayer(attacker, victim) {
 			continue
@@ -1270,12 +1581,14 @@ func (s *Sim) checkSlideHits(attacker *Player) bool {
 				attacker.PickupCooldown = 0.15
 			}
 		}
-		kb := 14.0 * s.bossKnockbackMult(attacker)
+		kb := 21.0 * s.bossKnockbackMult(attacker)
 		victim.VX = attacker.SkillDirX * kb
 		victim.VZ = attacker.SkillDirZ * kb
 		victim.State = protocol.StateStunned
 		victim.Stun = s.Cfg.Skills.SlideTripStunSec * s.bossStunMult(victim)
+		s.launchPlayerRagdoll(victim, 10.5, 18.0)
 		victim.Charging = false
+		victim.LobCharging = false
 		victim.Charge = 0
 		victim.AimZ = 0
 		victim.ShotType = ""
@@ -1320,6 +1633,27 @@ func (s *Sim) checkSlideHits(attacker *Player) bool {
 		return true
 	}
 
+	// 3. Check opposing goalie (respects GoalieRage immunity and skips already-stunned keepers).
+	for _, g := range s.Goalies {
+		if g == nil || g.Team == attacker.Team || g.State == protocol.GoalieRage || g.State == protocol.GoalieStunned {
+			continue
+		}
+		if math.Hypot(g.X-attacker.X, g.Z-attacker.Z) > aRad+s.Cfg.Goalie.Radius+0.35 {
+			continue
+		}
+		s.addSuper(attacker, s.Cfg.DribbleAndShot.SuperGainOnShove)
+		blastX := attacker.SkillDirX * 18.0
+		blastZ := attacker.SkillDirZ * 9.0
+		if g.Team == 0 && blastX > -12.0 {
+			blastX = -18.0
+		} else if g.Team == 1 && blastX < 12.0 {
+			blastX = 18.0
+		}
+		s.applyGoalieStun(g, attacker.ID, attacker.Team, blastX, blastZ)
+		attacker.SlideHitSomething = true
+		return true
+	}
+
 	return false
 }
 
@@ -1335,20 +1669,34 @@ func (s *Sim) spendTurbo(p *Player, cost float64) {
 }
 
 func (s *Sim) performShot(p *Player) {
+	s.executeKick(p, false)
+}
+
+func (s *Sim) performLob(p *Player) {
+	s.executeKick(p, true)
+}
+
+func (s *Sim) executeKick(p *Player, isLob bool) {
 	b := &s.Ball
 	cfgShot := s.Cfg.DribbleAndShot
 	chargeTime := cfgShot.ShotChargeTimeSec
 	if chargeTime <= 0 {
 		chargeTime = 0.72
 	}
-	normCharge := clampFloat(p.Charge/chargeTime, 0, 1.0)
-	t := normCharge
+	t := clampFloat(p.Charge/chargeTime, 0, 1.0)
+	curveT := math.Pow(t, 0.85)
+	minSpeed := cfgShot.MinShotSpeed * 0.72
 
 	shotType := normalizeShotType(p.ShotType)
-	if shotType == "" {
+	if isLob {
+		shotType = protocol.ShotLob
+	} else if shotType == "" {
 		shotType = protocol.ShotPower
 	}
 	aimZ := clampFloat(p.AimZ, -1.25, 1.25)
+	useLookAim := p.LastInput.HasLookAim
+	pitchLift := clampFloat(p.AimPitch, -0.35, 0.55)
+	curveDir := p.CurveDir
 
 	// One-Timer / Volley bonus when shooting within 0.45s of receiving a teammate pass
 	// or within 0.85s of a player's own Rainbow Flick while descending.
@@ -1361,22 +1709,20 @@ func (s *Sim) performShot(p *Player) {
 		isOneTimer = true
 	}
 
-	greenStart := cfgShot.GreenZoneStart
-	greenEnd := cfgShot.GreenZoneEnd
-	if isOneTimer {
-		greenStart = math.Max(cfgShot.AwfulEarlyEnd+0.05, greenStart-0.08)
-		greenEnd = math.Min(0.96, greenEnd+0.08)
-	}
-
-	isMega := p.Super >= 100.0 && shotType == protocol.ShotPower && normCharge >= megaShotMinNormCharge && normCharge <= megaShotMaxNormCharge
-	clearing := s.isClearingShot(p)
+	isMega := !isLob && p.Super >= 100.0 && t >= megaShotMinNormCharge
+	clearing := !useLookAim && s.isClearingShot(p)
 
 	goalX := s.targetGoalX(p.Team)
-	targetZ := aimZ * (s.Cfg.Pitch.GoalHalfWidth - 0.35)
+	postMargin := s.Cfg.DribbleAndShot.BallRadius + goalPostRadius + 0.07
+	targetZ := aimZ * math.Max(0.1, s.Cfg.Pitch.GoalHalfWidth-postMargin)
 
 	var dirX, dirZ float64
 	dist := 12.0
-	if clearing {
+	if useLookAim {
+		dirX, dirZ = math.Sin(p.AimYaw), math.Cos(p.AimYaw)
+		dist = math.Hypot(goalX-b.X, -b.Z)
+		targetZ = b.Z + dirZ*dist
+	} else if clearing {
 		dirX, dirZ = math.Sin(p.Rot), math.Cos(p.Rot)
 		targetZ = b.Z + dirZ*10.0
 	} else {
@@ -1389,186 +1735,6 @@ func (s *Sim) performShot(p *Player) {
 			dirX, dirZ = 1, 0
 		} else {
 			dirX, dirZ = -1, 0
-		}
-	}
-
-	// Tier 1: Awful Early panic mash blunder (< AwfulEarlyEnd).
-	if normCharge < cfgShot.AwfulEarlyEnd {
-		if s.Phase != protocol.PhaseWarmup {
-			p.Stats.ShotBlunders++
-		}
-		fx, fz := dirX, dirZ
-		p.Rot = math.Atan2(fx, fz)
-
-		b.Owner = ""
-		b.Mega = false
-		b.Fire = false
-		b.SpinY = 0
-		b.SpinDip = 0
-		b.FlightTime = 0
-		b.Perfect = false
-		b.clearShotMeta()
-		b.LastPassFromID = ""
-		b.LastPassTime = 0
-		b.LastFlickFromID = ""
-		b.LastFlickTime = 0
-		p.Charging = false
-		p.Charge = 0
-		p.AimZ = 0
-		p.ShotType = ""
-		p.PickupCooldown = 0.55
-		s.recordBallTouch(p.ID, p.Team)
-
-		var blunderType, bannerText, phrase string
-		switch (s.Tick + uint64(len(p.ID)) + uint64(p.Stats.ShotBlunders)) % 2 {
-		case 0:
-			blunderType = protocol.BlunderTrickle
-			b.VX = fx * 5.6
-			b.VZ = fz * 5.6
-			b.VY = 0.35
-			b.SpinY = 0
-			p.State = protocol.StateSlideRecover
-			p.Stun = 0.38
-			bannerText = "SCUFFED IT!!"
-			phrase = "OOPS!"
-		default:
-			blunderType = protocol.BlunderWhiff
-			p.State = protocol.StateBellyFlop
-			p.Stun = 0.62
-			p.VX = fx * 7.5
-			p.VZ = fz * 7.5
-			b.VX = fx * 2.8
-			b.VZ = fz * 2.8
-			b.VY = 0.4
-			b.SpinY = 0
-			bannerText = "TRIPPED!!"
-			phrase = "WHOA!!"
-		}
-
-		s.emit(protocol.EventMsg{
-			Type:        protocol.TypeEvent,
-			Event:       protocol.EventShotBlunder,
-			PlayerID:    p.ID,
-			ShotType:    shotType,
-			Quality:     protocol.QualityAwfulEarly,
-			BlunderType: blunderType,
-			X:           b.X,
-			Z:           b.Z,
-			BannerText:  bannerText,
-			Phrase:      phrase,
-		})
-		return
-	}
-
-	// Tier 4: Awful Late overcooked disaster (>= OverchargeThreshold and not Mega/OneTimer-extended green).
-	if normCharge >= cfgShot.OverchargeThreshold && normCharge > greenEnd && !isMega {
-		if s.Phase != protocol.PhaseWarmup {
-			p.Stats.ShotBlunders++
-		}
-		fx, fz := dirX, dirZ
-		p.Rot = math.Atan2(fx, fz)
-
-		b.Owner = ""
-		b.Mega = false
-		b.Fire = false
-		b.SpinY = 0
-		b.SpinDip = 0
-		b.FlightTime = 0
-		b.Perfect = false
-		b.clearShotMeta()
-		b.LastPassFromID = ""
-		b.LastPassTime = 0
-		b.LastFlickFromID = ""
-		b.LastFlickTime = 0
-		p.Charging = false
-		p.Charge = 0
-		p.AimZ = 0
-		p.ShotType = ""
-		p.PickupCooldown = 0.65
-		s.recordBallTouch(p.ID, p.Team)
-
-		var blunderType, bannerText, phrase string
-		switch (s.Tick + uint64(len(p.ID)) + uint64(p.Stats.ShotBlunders)) % 3 {
-		case 0:
-			blunderType = protocol.BlunderWhiff
-			p.State = protocol.StateBellyFlop
-			p.Stun = 0.75
-			p.VX = fx * 9.5
-			p.VZ = fz * 9.5
-			b.VX = fx * 2.4
-			b.VZ = fz * 2.4
-			b.VY = 0.5
-			b.SpinY = 0
-			bannerText = "SWING & A MISS!!"
-			phrase = "MY ANKLE!"
-		case 1:
-			blunderType = protocol.BlunderShank
-			sign := 1.0
-			if (s.Tick+uint64(p.Stats.ShotBlunders))%2 == 1 {
-				sign = -1.0
-			}
-			ang := sign * (42.0 * math.Pi / 180.0)
-			cosA, sinA := math.Cos(ang), math.Sin(ang)
-			sx := fx*cosA - fz*sinA
-			sz := fx*sinA + fz*cosA
-			b.VX = sx * 19.5
-			b.VZ = sz * 19.5
-			b.VY = 19.5
-			b.SpinY = 0
-			p.State = protocol.StateSlideRecover
-			p.Stun = 0.48
-			p.VX = -fx * 5.0
-			p.VZ = -fz * 5.0
-			bannerText = "ROW Z!!"
-			phrase = "FORE!!"
-		default:
-			blunderType = protocol.BlunderTrickle
-			b.VX = fx * 5.0
-			b.VZ = fz * 5.0
-			b.VY = 0.35
-			b.SpinY = 0
-			p.State = protocol.StateSlideRecover
-			p.Stun = 0.55
-			p.VX = fx * 6.0
-			p.VZ = fz * 6.0
-			bannerText = "TWO LEFT FEET!!"
-			phrase = "MY BAD!"
-		}
-
-		s.emit(protocol.EventMsg{
-			Type:        protocol.TypeEvent,
-			Event:       protocol.EventShotBlunder,
-			PlayerID:    p.ID,
-			ShotType:    shotType,
-			Quality:     protocol.QualityLate,
-			BlunderType: blunderType,
-			X:           b.X,
-			Z:           b.Z,
-			BannerText:  bannerText,
-			Phrase:      phrase,
-		})
-		return
-	}
-
-	quality := protocol.QualityEarly
-	if normCharge >= greenStart && normCharge <= greenEnd {
-		quality = protocol.QualityGreen
-	} else if normCharge > greenEnd {
-		if normCharge < cfgShot.OverchargeThreshold {
-			quality = protocol.QualityLateYellow
-		} else {
-			quality = protocol.QualityLate
-		}
-	}
-	isYellow := quality == protocol.QualityEarly || quality == protocol.QualityLateYellow
-
-	if isYellow && !isMega && !clearing {
-		targetZ += yellowAimScatter(s.Tick, p.ID, p.Charge, aimZ, dist, cfgShot.YellowScatterMeters)
-		dx := goalX - b.X
-		dz := targetZ - b.Z
-		dist = math.Hypot(dx, dz)
-		if dist > 1e-4 {
-			dirX, dirZ = dx/dist, dz/dist
 		}
 	}
 
@@ -1586,184 +1752,223 @@ func (s *Sim) performShot(p *Player) {
 	b.LastFlickFromID = ""
 	b.LastFlickTime = 0
 	p.Charging = false
+	p.LobCharging = false
 	p.Charge = 0
 	p.AimZ = 0
 	p.ShotType = ""
 	p.PickupCooldown = 0.25
 	s.recordBallTouch(p.ID, p.Team)
 
+	powerMult := 1.0
+	if isOneTimer {
+		powerMult *= 1.15
+	}
+	if p.OnFire {
+		powerMult *= onFireShotMult
+	}
+	if !isLob && (t >= 0.82 || isOneTimer || (math.Abs(float64(curveDir)) >= 3 && t >= 0.65)) {
+		b.Perfect = true
+		b.WasPerfect = true
+	}
+
 	if isMega {
 		p.Super = 0
 		speed := cfgShot.MegaShotSpeed
-		p.Rot = math.Atan2(dirX, dirZ)
+		if useLookAim {
+			p.Rot = p.AimYaw
+			b.VY = shotPitchVY(t, pitchLift)
+		} else {
+			p.Rot = math.Atan2(dirX, dirZ)
+			b.VY = 3.5
+		}
 		b.VX = dirX * speed
 		b.VZ = dirZ * speed
-		b.VY = 3.5
 		b.SpinDip = 2.0
+		if curveDir != 0 {
+			b.SpinY = curveSpinY(curveDir, cfgShot.CurveSpinStrength, t)
+		}
 		b.Mega = true
 		b.Fire = true
 		b.ShotType = protocol.ShotMega
-		if quality == protocol.QualityGreen {
-			b.Perfect = true
-			b.WasPerfect = true
-			s.emit(protocol.EventMsg{
-				Type:     protocol.TypeEvent,
-				Event:    protocol.EventPerfectShot,
-				PlayerID: p.ID,
-				ShotType: protocol.ShotMega,
-				Quality:  protocol.QualityGreen,
-				X:        b.X,
-				Z:        b.Z,
-			})
-		}
 		s.emit(protocol.EventMsg{
 			Type:     protocol.TypeEvent,
 			Event:    protocol.EventMegaShot,
 			PlayerID: p.ID,
 			ShotType: protocol.ShotMega,
-			Quality:  quality,
 			X:        b.X,
 			Z:        b.Z,
 		})
 		return
 	}
 
-	powerMult := 1.0
-	curveMult := 1.0
-	switch quality {
-	case protocol.QualityGreen:
-		powerMult = cfgShot.GreenPowerBonus
-		curveMult = cfgShot.GreenCurveBonus
-		b.Perfect = true
-		b.WasPerfect = true
-	case protocol.QualityEarly, protocol.QualityLateYellow:
-		powerMult = cfgShot.YellowPowerMult
-		curveMult = cfgShot.YellowCurveMult
-	}
-	if p.OnFire {
-		powerMult *= onFireShotMult
-	}
-
 	var speed float64
-	switch shotType {
-	case protocol.ShotCurler:
-		speed = (cfgShot.MinShotSpeed + (cfgShot.MaxShotSpeed-cfgShot.MinShotSpeed)*t) * 0.88 * powerMult
-		b.VY = 3.2 + 4.0*t
-		b.SpinDip = 6.5
-		if !clearing {
-			spinMag := cfgShot.CurlerSpin * (0.65 + 0.55*t) * curveMult
-			// Inside-foot curler starts wider outside the target post and bends back inward.
-			bendDirZ := curlerBendDirZ(targetZ, p.Z)
-			estT := clampFloat(dist/math.Max(1.0, speed), 0.08, 0.95)
-			expectedAccel := spinMag * (speed / 28.0) * 0.93
-			lead := clampFloat(0.5*expectedAccel*estT*estT, 0.0, 4.8)
-			launchZ := targetZ - bendDirZ*lead
-			ldx, ldz := goalX-b.X, launchZ-b.Z
-			if lm := math.Hypot(ldx, ldz); lm > 1e-4 {
-				dirX, dirZ = ldx/lm, ldz/lm
+	lobTargetedMate := false
+	if isLob {
+		shotType = protocol.ShotLob
+		lobMinSpeed := minSpeed * 0.65
+		lobMaxSpeed := cfgShot.MaxShotSpeed * cfgShot.LobSpeedMult
+		speed = (lobMinSpeed + (lobMaxSpeed-lobMinSpeed)*t) * powerMult
+		mate := s.findPassTarget(p, useLookAim, t < 0.35, dirX, dirZ)
+		if mate != nil {
+			lobTargetedMate = true
+			tx := mate.X + mate.VX*0.35
+			tz := mate.Z + mate.VZ*0.35
+			mdx := tx - b.X
+			mdz := tz - b.Z
+			mdist := math.Hypot(mdx, mdz)
+			if mdist > 1e-4 {
+				dirX = mdx / mdist
+				dirZ = mdz / mdist
 			}
-			signX := 1.0
-			if dirX < 0 {
-				signX = -1.0
+			if mdist > 18.0 && speed < cfgShot.PassSpeed*0.85 {
+				speed = math.Min(cfgShot.PassSpeed*0.95, math.Max(speed, mdist*1.05))
 			}
-			b.SpinY = bendDirZ * signX * spinMag
+			b.LastPassFromID = p.ID
+			b.LastPassTime = s.SimTime
+			if !p.IsBot && mate.IsBot {
+				s.requestControlSwitch(p.ID, mate.ID)
+			}
 		}
+		b.VY = clampFloat(cfgShot.LobMinUpVel*(0.72+0.35*t)+math.Max(0, pitchLift)*7.0, 8.5, 16.5)
+		b.SpinDip = -2.5
+		if curveDir != 0 {
+			b.SpinY = curveSpinY(curveDir, cfgShot.CurveSpinStrength, t)
+		}
+	} else if useLookAim {
+		if shotType == protocol.ShotChip {
+			speed = (minSpeed + (cfgShot.MaxShotSpeed-minSpeed)*curveT) * cfgShot.ChipSpeedMult * powerMult
+			b.VY = clampFloat(cfgShot.ChipArcVel*(0.72+0.32*t)+math.Max(0, pitchLift)*7.0, 8.5, 16.5)
+			b.SpinDip = -2.5
+		} else {
+			speed = (minSpeed + (cfgShot.MaxShotSpeed-minSpeed)*curveT) * powerMult
+			b.VY = shotPitchVY(t, pitchLift)
+			b.SpinDip = 3.5
+		}
+		if curveDir != 0 {
+			b.SpinY = curveSpinY(curveDir, cfgShot.CurveSpinStrength, t)
+			shotType = protocol.ShotCurler
+			if b.SpinDip > 0 {
+				b.SpinDip = 5.5
+			}
+		}
+	} else {
+		switch shotType {
+		case protocol.ShotCurler:
+			speed = (minSpeed + (cfgShot.MaxShotSpeed-minSpeed)*curveT) * 0.88 * powerMult
+			b.VY = 3.2 + 4.0*t
+			b.SpinDip = 6.5
+			if !clearing {
+				spinMag := cfgShot.CurlerSpin * (0.65 + 0.65*t)
+				// Inside-foot curler starts wider outside the target post and bends back inward.
+				bendDirZ := curlerBendDirZ(targetZ, p.Z)
+				estT := clampFloat(dist/math.Max(1.0, speed), 0.08, 0.95)
+				expectedAccel := spinMag * (speed / 40.0) * 0.93
+				lead := clampFloat(0.5*expectedAccel*estT*estT, 0.0, 14.0)
+				launchZ := targetZ - bendDirZ*lead
+				ldx, ldz := goalX-b.X, launchZ-b.Z
+				if lm := math.Hypot(ldx, ldz); lm > 1e-4 {
+					dirX, dirZ = ldx/lm, ldz/lm
+				}
+				signX := 1.0
+				if dirX < 0 {
+					signX = -1.0
+				}
+				b.SpinY = bendDirZ * signX * spinMag
+			}
 
-	case protocol.ShotTrivela:
-		speed = (cfgShot.MinShotSpeed + (cfgShot.MaxShotSpeed-cfgShot.MinShotSpeed)*t) * powerMult
-		b.VY = 3.0 + 3.8*t
-		b.SpinDip = 7.5
-		if !clearing {
-			spinMag := cfgShot.TrivelaSpin * (0.55 + 0.9*t) * curveMult
-			// Outside-foot trivela starts straight toward the keeper then whips outward late.
-			bendDirZ := -curlerBendDirZ(targetZ, p.Z)
-			estT := clampFloat(dist/math.Max(1.0, speed), 0.08, 0.95)
-			baseAccel := spinMag * (speed / 28.0)
-			t1 := math.Min(estT, trivelaRampTimeSec)
-			t2 := math.Max(0, estT-trivelaRampTimeSec)
-			a1 := 0.55 * baseAccel
-			a2 := 1.45 * baseAccel
-			v1 := a1 * t1
-			disp := (0.5*a1*t1*t1 + v1*t2 + 0.5*a2*t2*t2) * 0.93
-			lead := clampFloat(disp, 0.0, 5.2)
-			launchZ := targetZ - bendDirZ*lead
-			ldx, ldz := goalX-b.X, launchZ-b.Z
-			if lm := math.Hypot(ldx, ldz); lm > 1e-4 {
-				dirX, dirZ = ldx/lm, ldz/lm
+		case protocol.ShotTrivela:
+			speed = (minSpeed + (cfgShot.MaxShotSpeed-minSpeed)*curveT) * powerMult
+			b.VY = 3.0 + 3.8*t
+			b.SpinDip = 7.5
+			if !clearing {
+				spinMag := cfgShot.TrivelaSpin * (0.55 + 0.9*t)
+				// Outside-foot trivela starts straight toward the keeper then whips outward late.
+				bendDirZ := -curlerBendDirZ(targetZ, p.Z)
+				estT := clampFloat(dist/math.Max(1.0, speed), 0.08, 0.95)
+				baseAccel := spinMag * (speed / 40.0)
+				t1 := math.Min(estT, trivelaRampTimeSec)
+				t2 := math.Max(0, estT-trivelaRampTimeSec)
+				a1 := 0.55 * baseAccel
+				a2 := 1.45 * baseAccel
+				v1 := a1 * t1
+				disp := (0.5*a1*t1*t1 + v1*t2 + 0.5*a2*t2*t2) * 0.93
+				lead := clampFloat(disp, 0.0, 14.0)
+				launchZ := targetZ - bendDirZ*lead
+				ldx, ldz := goalX-b.X, launchZ-b.Z
+				if lm := math.Hypot(ldx, ldz); lm > 1e-4 {
+					dirX, dirZ = ldx/lm, ldz/lm
+				}
+				signX := 1.0
+				if dirX < 0 {
+					signX = -1.0
+				}
+				b.SpinY = bendDirZ * signX * spinMag
 			}
-			signX := 1.0
-			if dirX < 0 {
-				signX = -1.0
-			}
-			b.SpinY = bendDirZ * signX * spinMag
-		}
 
-	case protocol.ShotChip:
-		baseChipSpeed := (cfgShot.MinShotSpeed + (cfgShot.MaxShotSpeed-cfgShot.MinShotSpeed)*t) * cfgShot.ChipSpeedMult * powerMult
-		vy := cfgShot.ChipArcVel * (0.72 + 0.32*t)
-		if quality == protocol.QualityGreen {
-			vy *= 1.04
-		} else if isYellow {
-			vy *= 0.84
-		}
-		if !clearing && dist < 14.0 {
-			vy *= clampFloat(0.68+0.32*(dist/14.0), 0.72, 1.0)
-		}
-		gRise := math.Max(1.0, cfgShot.BallGravity-2.5)
-		gFall := math.Max(1.0, cfgShot.BallGravity)
-		tPeak := vy / gRise
-		yPeak := b.Y + 0.5*vy*tPeak
-		targetArrivalY := 2.3
-		if quality == protocol.QualityGreen {
-			targetArrivalY = 2.0
-		}
-		speed = baseChipSpeed
-		if !clearing && yPeak > targetArrivalY {
-			tFall := math.Sqrt(2.0 * (yPeak - targetArrivalY) / gFall)
-			tTotal := tPeak + tFall
-			if tTotal > 0.2 {
-				fitSpeed := dist / tTotal
-				if fitSpeed < speed {
-					speed = math.Max(8.5, fitSpeed)
+		case protocol.ShotChip:
+			baseChipSpeed := (minSpeed + (cfgShot.MaxShotSpeed-minSpeed)*curveT) * cfgShot.ChipSpeedMult * powerMult
+			vy := cfgShot.ChipArcVel * (0.72 + 0.32*t)
+			if !clearing && dist < 14.0 {
+				vy *= clampFloat(0.68+0.32*(dist/14.0), 0.72, 1.0)
+			}
+			gRise := math.Max(1.0, cfgShot.BallGravity-2.5)
+			gFall := math.Max(1.0, cfgShot.BallGravity)
+			targetArrivalY := clampFloat(s.Cfg.Goalie.CentralReachHeight+0.35, 2.0, math.Max(2.1, s.Cfg.Pitch.GoalHeight-0.75))
+			if !clearing {
+				minPeakY := math.Min(s.Cfg.Pitch.GoalHeight-s.Cfg.DribbleAndShot.BallRadius-0.18, targetArrivalY+0.55)
+				if minPeakY > b.Y {
+					minVY := math.Sqrt(2.0 * gRise * (minPeakY - b.Y))
+					if vy < minVY {
+						vy = minVY
+					}
 				}
 			}
-		}
-		b.VY = vy
-		b.SpinY = 0
-		b.SpinDip = -2.5
+			tPeak := vy / gRise
+			yPeak := b.Y + 0.5*vy*tPeak
+			speed = baseChipSpeed
+			if !clearing && yPeak > targetArrivalY {
+				tFall := math.Sqrt(2.0 * (yPeak - targetArrivalY) / gFall)
+				tTotal := tPeak + tFall
+				if tTotal > 0.2 {
+					fitSpeed := dist / tTotal
+					if fitSpeed < speed {
+						speed = math.Max(8.5, fitSpeed)
+					}
+				}
+			}
+			b.VY = vy
+			b.SpinY = 0
+			b.SpinDip = -2.5
 
-	default: // ShotPower
-		shotType = protocol.ShotPower
-		speed = (cfgShot.MinShotSpeed + (cfgShot.MaxShotSpeed*1.12-cfgShot.MinShotSpeed)*t) * powerMult
-		b.VY = 1.8 + 3.2*t
-		b.SpinY = 0
-		b.SpinDip = 3.5
+		default: // ShotPower
+			shotType = protocol.ShotPower
+			speed = (minSpeed + (cfgShot.MaxShotSpeed-minSpeed)*curveT) * powerMult
+			b.VY = 1.8 + 3.2*t
+			b.SpinY = 0
+			b.SpinDip = 3.5
+		}
+		if curveDir != 0 {
+			b.SpinY = curveSpinY(curveDir, cfgShot.CurveSpinStrength, t)
+			shotType = protocol.ShotCurler
+		}
 	}
 
-	p.Rot = math.Atan2(dirX, dirZ)
+	if useLookAim && !lobTargetedMate {
+		p.Rot = p.AimYaw
+	} else {
+		p.Rot = math.Atan2(dirX, dirZ)
+	}
 	b.VX = dirX * speed
 	b.VZ = dirZ * speed
 	b.Mega = false
 	b.Fire = p.OnFire
 	b.ShotType = shotType
 
-	if quality == protocol.QualityGreen {
-		s.emit(protocol.EventMsg{
-			Type:     protocol.TypeEvent,
-			Event:    protocol.EventPerfectShot,
-			PlayerID: p.ID,
-			ShotType: shotType,
-			Quality:  quality,
-			X:        b.X,
-			Z:        b.Z,
-		})
-	}
 	s.emit(protocol.EventMsg{
 		Type:     protocol.TypeEvent,
 		Event:    protocol.EventKick,
 		PlayerID: p.ID,
 		ShotType: shotType,
-		Quality:  quality,
 		X:        b.X,
 		Z:        b.Z,
 	})
@@ -1773,25 +1978,33 @@ func (s *Sim) performPass(p *Player) {
 	b := &s.Ball
 	cfgShot := s.Cfg.DribbleAndShot
 
-	var mate *Player
-	bestDist := math.MaxFloat64
-	for _, other := range s.Players {
-		if other.Team != p.Team || other.ID == p.ID {
-			continue
-		}
-		d := math.Hypot(other.X-p.X, other.Z-p.Z)
-		if d < bestDist {
-			bestDist = d
-			mate = other
+	useLookAim := p.LastInput.HasLookAim
+	fx, fz := math.Sin(p.Rot), math.Cos(p.Rot)
+	if useLookAim {
+		fx, fz = math.Sin(p.AimYaw), math.Cos(p.AimYaw)
+	}
+
+	mate := s.findPassTarget(p, useLookAim, false, fx, fz)
+	if mate == nil {
+		// Fall back to closest teammate for the dedicated Pass key.
+		bestDist := math.MaxFloat64
+		for _, other := range s.Players {
+			if other.Team != p.Team || other.ID == p.ID {
+				continue
+			}
+			d := math.Hypot(other.X-p.X, other.Z-p.Z)
+			if d < bestDist {
+				bestDist = d
+				mate = other
+			}
 		}
 	}
 
-	fx, fz := math.Sin(p.Rot), math.Cos(p.Rot)
 	speed := cfgShot.PassSpeed
 	vy := 4.5
 	if mate != nil {
-		tx := mate.X + mate.VX*0.3
-		tz := mate.Z + mate.VZ*0.3
+		tx := mate.X + mate.VX*0.35
+		tz := mate.Z + mate.VZ*0.35
 		dx := tx - b.X
 		dz := tz - b.Z
 		dist := math.Hypot(dx, dz)
@@ -1832,6 +2045,88 @@ func (s *Sim) performPass(p *Player) {
 		X:        b.X,
 		Z:        b.Z,
 	})
+
+	if !p.IsBot && mate != nil && mate.IsBot {
+		s.requestControlSwitch(p.ID, mate.ID)
+	}
+}
+
+func (s *Sim) findPassTarget(p *Player, useLookAim, isQuickLob bool, dirX, dirZ float64) *Player {
+	var bestMate *Player
+	if useLookAim {
+		minCos := math.Cos(38.0 * math.Pi / 180.0)
+		bestDist := math.MaxFloat64
+		for _, other := range s.Players {
+			if other.Team != p.Team || other.ID == p.ID {
+				continue
+			}
+			tx := other.X + other.VX*0.35
+			tz := other.Z + other.VZ*0.35
+			mdx := tx - s.Ball.X
+			mdz := tz - s.Ball.Z
+			mdist := math.Hypot(mdx, mdz)
+			if mdist < 1.5 || mdist > 90.0 {
+				continue
+			}
+			dot := (mdx/mdist)*dirX + (mdz/mdist)*dirZ
+			if dot >= minCos && mdist < bestDist {
+				bestDist = mdist
+				bestMate = other
+			}
+		}
+		if bestMate != nil {
+			return bestMate
+		}
+	}
+
+	if isQuickLob {
+		attackDir := 1.0
+		if p.Team == 1 {
+			attackDir = -1.0
+		}
+		bestDist := 65.0
+		for _, other := range s.Players {
+			if other.Team != p.Team || other.ID == p.ID {
+				continue
+			}
+			if (other.X-p.X)*attackDir <= 0 {
+				continue
+			}
+			d := math.Hypot(other.X-p.X, other.Z-p.Z)
+			if d >= 1.5 && d <= bestDist {
+				bestDist = d
+				bestMate = other
+			}
+		}
+	}
+	return bestMate
+}
+
+func (s *Sim) tryManualSwitch(p *Player) {
+	var bestBot *Player
+	bestDist := math.MaxFloat64
+	for _, other := range s.Players {
+		if other.Team != p.Team || other.ID == p.ID || !other.IsBot {
+			continue
+		}
+		d := math.Hypot(other.X-s.Ball.X, other.Z-s.Ball.Z)
+		if d < bestDist {
+			bestDist = d
+			bestBot = other
+		}
+	}
+	if bestBot != nil {
+		s.requestControlSwitch(p.ID, bestBot.ID)
+	}
+}
+
+func (s *Sim) requestControlSwitch(fromPlayerID, toBotID string) {
+	if p, ok := s.playerByID[fromPlayerID]; ok {
+		p.PendingSwitchTargetID = toBotID
+	}
+	if s.OnRequestControlSwitch != nil {
+		s.OnRequestControlSwitch(fromPlayerID, toBotID)
+	}
 }
 
 func (s *Sim) startBlitzDive(p *Player) {
@@ -1968,7 +2263,15 @@ func (s *Sim) applyPlayerHit(attacker, victim *Player, dirX, dirZ, knockbackSpee
 	victim.VZ = dirZ * knockbackSpeed
 	victim.State = protocol.StateStunned
 	victim.Stun = baseStunSec * s.bossStunMult(victim)
+	launchVY := 8.5
+	spin := 14.0
+	if knockbackSpeed >= s.Cfg.Shove.DiveKnockbackSpeed*0.95 {
+		launchVY = 11.5
+		spin = 19.0
+	}
+	s.launchPlayerRagdoll(victim, launchVY, spin)
 	victim.Charging = false
+	victim.LobCharging = false
 	victim.Charge = 0
 	victim.DiveTimer = 0
 	victim.DiveHitSomething = false
@@ -2033,7 +2336,9 @@ func (s *Sim) applyBowlingHitToPlayer(victim *Player, strikerID string, incoming
 	victim.VZ = incomingVZ * ratio
 	victim.State = protocol.StateStunned
 	victim.Stun = s.Cfg.Shove.StunDurationSec * s.bossStunMult(victim)
+	s.launchPlayerRagdoll(victim, 6.0, 11.5)
 	victim.Charging = false
+	victim.LobCharging = false
 	victim.Charge = 0
 	victim.DiveTimer = 0
 	victim.DiveHitSomething = false
@@ -2288,7 +2593,7 @@ func (s *Sim) updateBall(dt float64) {
 					curveMult = 1.45
 				}
 			}
-			aMag := b.SpinY * (hSpd / 28.0) * curveMult
+			aMag := b.SpinY * (hSpd / 45.0) * curveMult
 			b.VX += aMag * perpX * dt
 			b.VZ += aMag * perpZ * dt
 			if newSpd := math.Hypot(b.VX, b.VZ); newSpd > 1e-4 {
@@ -2296,7 +2601,7 @@ func (s *Sim) updateBall(dt float64) {
 				b.VX *= scale
 				b.VZ *= scale
 			}
-			b.SpinY *= math.Pow(0.985, dt*30.0)
+			b.SpinY *= math.Pow(0.96, dt*30.0)
 		}
 		if b.ShotType == protocol.ShotPower && b.Perfect && b.FlightTime > 0.08 && b.FlightTime < 0.65 {
 			wobble := math.Sin(b.FlightTime*22.0) * 5.0
@@ -2336,7 +2641,122 @@ func (s *Sim) updateBall(dt float64) {
 	}
 
 	s.resolveBallWalls(b)
+	s.resolvePlayerBallAirCollisions(b)
 	s.checkDribblePickup(b)
+}
+
+func (s *Sim) resolvePlayerBallAirCollisions(b *Ball) {
+	if !b.Active || b.Owner != "" {
+		return
+	}
+	bRad := s.Cfg.DribbleAndShot.BallRadius
+
+	for _, p := range s.Players {
+		pRad := s.playerRadius(p)
+		dx := b.X - p.X
+		dz := b.Z - p.Z
+		distXZ := math.Hypot(dx, dz)
+
+		// 1. Aerial Header (airborne upright player colliding with airborne ball near head).
+		if p.Y > 0.35 && !p.Ragdoll && p.PickupCooldown <= 0 &&
+			distXZ < pRad+bRad+0.65 && math.Abs(b.Y-(p.Y+1.55)) < 1.1 {
+			yaw := p.Rot
+			if p.LastInput.HasLookAim {
+				yaw = p.AimYaw
+				p.Rot = p.AimYaw
+			}
+			fx, fz := math.Sin(yaw), math.Cos(yaw)
+			b.VX = fx * 28.0
+			b.VZ = fz * 28.0
+			b.VY = 5.5 + math.Max(0, p.AimPitch)*10.0
+			b.SpinY = 0
+			b.SpinDip = 2.0
+			b.FlightTime = 0
+			b.Mega = false
+			b.Fire = p.OnFire
+			b.ShotType = protocol.ShotPower
+			b.Perfect = false
+			b.ShotOriginX = b.X
+			b.ShotOriginZ = b.Z
+			p.PickupCooldown = 0.25
+			s.recordBallTouch(p.ID, p.Team)
+
+			s.emit(protocol.EventMsg{
+				Type:       protocol.TypeEvent,
+				Event:      protocol.EventHeader,
+				PlayerID:   p.ID,
+				X:          b.X,
+				Z:          b.Z,
+				BannerText: "HEADER!",
+			})
+			continue
+		}
+
+		// 2. Rocket Ball Ragdoll Impact (> 44 m/s shot knocks non-shooter into full ragdoll).
+		// Skip same-team passes so crisp 38 m/s passes don't flatten the receiver.
+		isTeammatePass := false
+		if b.LastPassFromID != "" {
+			if passer, ok := s.playerByID[b.LastPassFromID]; ok && passer.Team == p.Team {
+				isTeammatePass = true
+			}
+		}
+		hSpd := math.Hypot(b.VX, b.VZ)
+		if !isTeammatePass && hSpd > 44.0 && b.FlightTime > 0.08 && p.ID != b.LastTouchID && !p.Ragdoll &&
+			p.State != protocol.StateHurdling && p.State != protocol.StateJuking &&
+			distXZ < pRad+bRad+0.1 && b.Y <= p.Y+1.9 {
+			p.State = protocol.StateRagdoll
+			p.Stun = 0.9 * s.bossStunMult(p)
+			s.launchPlayerRagdoll(p, 5.0, 12.0)
+			p.VX = b.VX * 0.45
+			p.VZ = b.VZ * 0.45
+			p.Charging = false
+			p.LobCharging = false
+			p.Charge = 0
+			p.AimZ = 0
+			p.ShotType = ""
+			p.DiveTimer = 0
+			p.DiveHitSomething = false
+			p.SkillTimer = 0
+			if s.Phase != protocol.PhaseWarmup {
+				p.Stats.TimesFlattened++
+			}
+			b.VX *= -0.35
+			b.VZ *= -0.35
+			b.VY = math.Max(b.VY, 5.0)
+			b.Mega = false
+			b.Fire = false
+			b.clearFlightState()
+			b.clearShotMeta()
+			s.recordBallTouch(p.ID, p.Team)
+
+			s.emit(protocol.EventMsg{
+				Type:     protocol.TypeEvent,
+				Event:    protocol.EventRagdoll,
+				PlayerID: p.ID,
+				X:        p.X,
+				Z:        p.Z,
+			})
+			continue
+		}
+
+		// 3. Ragdoll-vs-Ball Collision (diving/flopped bodies deflect the ball and claim touch).
+		if p.Ragdoll && distXZ < pRad+bRad+0.35 && math.Abs(b.Y-(p.Y+0.6)) < 1.1 &&
+			(b.LastTouchID != p.ID || b.FlightTime > 0.12) {
+			b.VX = b.VX*0.4 + p.VX*0.85
+			b.VZ = b.VZ*0.4 + p.VZ*0.85
+			b.VY = math.Max(b.VY, 4.0)
+			var nx, nz float64
+			if distXZ > 1e-4 {
+				nx, nz = dx/distXZ, dz/distXZ
+			} else {
+				nx, nz = math.Sin(p.Rot), math.Cos(p.Rot)
+			}
+			sep := pRad + bRad + 0.36
+			b.X = p.X + nx*sep
+			b.Z = p.Z + nz*sep
+			s.recordBallTouch(p.ID, p.Team)
+		}
+	}
 }
 
 func (s *Sim) clampCarriedBall(b *Ball) {
@@ -2372,6 +2792,7 @@ func (s *Sim) clampCarriedBall(b *Ball) {
 			}
 		}
 	}
+	s.resolveBallObstacles(b)
 }
 
 func (s *Sim) resolveBallWalls(b *Ball) {
@@ -2506,14 +2927,15 @@ func (s *Sim) resolveBallWalls(b *Ball) {
 		}
 	} else {
 		// Inside goal box bounds.
-		if b.X > L+goalDepth-r {
-			b.X = L + goalDepth - r
+		gd := s.goalDepth()
+		if b.X > L+gd-r {
+			b.X = L + gd - r
 			if b.VX > 0 {
 				b.VX = -b.VX * 0.3
 				bounced = true
 			}
-		} else if b.X < -L-goalDepth+r {
-			b.X = -L - goalDepth + r
+		} else if b.X < -L-gd+r {
+			b.X = -L - gd + r
 			if b.VX < 0 {
 				b.VX = -b.VX * 0.3
 				bounced = true
@@ -2535,11 +2957,181 @@ func (s *Sim) resolveBallWalls(b *Ball) {
 			}
 		}
 	}
+	if s.resolveBallObstacles(b) {
+		bounced = true
+	}
 	if bounced {
 		b.SpinY *= 0.5
 		b.SpinDip *= 0.5
 		if math.Hypot(b.VX, b.VZ) < 10.0 {
 			b.Perfect = false
+		}
+	}
+}
+
+func (s *Sim) resolveBallObstacles(b *Ball) bool {
+	if len(s.ActiveMap.Obstacles) == 0 {
+		return false
+	}
+	bRad := s.Cfg.DribbleAndShot.BallRadius
+	bounced := false
+	for _, obs := range s.ActiveMap.Obstacles {
+		if b.Y+bRad < obs.Y || b.Y-bRad > obs.Y+obs.Height {
+			continue
+		}
+		bounce := obs.Bounce
+		if bounce <= 0 {
+			bounce = 0.8
+		}
+		if obs.Type == "box" {
+			hx := obs.Width * 0.5
+			hz := obs.Depth * 0.5
+			cx := clampFloat(b.X, obs.X-hx, obs.X+hx)
+			cz := clampFloat(b.Z, obs.Z-hz, obs.Z+hz)
+			dx := b.X - cx
+			dz := b.Z - cz
+			dist := math.Hypot(dx, dz)
+			if dist < bRad {
+				var nx, nz, pen float64
+				if dist > 1e-6 {
+					nx, nz = dx/dist, dz/dist
+					pen = bRad - dist
+				} else {
+					px := hx - math.Abs(b.X-obs.X)
+					pz := hz - math.Abs(b.Z-obs.Z)
+					if px < pz {
+						nx = 1
+						if b.X < obs.X {
+							nx = -1
+						}
+						pen = px + bRad
+					} else {
+						nz = 1
+						if b.Z < obs.Z {
+							nz = -1
+						}
+						pen = pz + bRad
+					}
+				}
+				b.X += nx * pen
+				b.Z += nz * pen
+				vn := b.VX*nx + b.VZ*nz
+				if vn < 0 {
+					b.VX -= (1 + bounce) * vn * nx
+					b.VZ -= (1 + bounce) * vn * nz
+					bounced = true
+				}
+			}
+			continue
+		}
+
+		// "cylinder" | "bumper"
+		dx := b.X - obs.X
+		dz := b.Z - obs.Z
+		dist := math.Hypot(dx, dz)
+		minDist := obs.Radius + bRad
+		if dist < minDist {
+			var nx, nz float64
+			if dist > 1e-6 {
+				nx, nz = dx/dist, dz/dist
+			} else {
+				nx, nz = 1, 0
+			}
+			b.X = obs.X + nx*minDist
+			b.Z = obs.Z + nz*minDist
+			vn := b.VX*nx + b.VZ*nz
+			if vn < 0 {
+				b.VX -= (1 + bounce) * vn * nx
+				b.VZ -= (1 + bounce) * vn * nz
+				if obs.Type == "bumper" {
+					outVn := b.VX*nx + b.VZ*nz
+					if outVn < 14.0 {
+						b.VX += (14.0 - outVn) * nx
+						b.VZ += (14.0 - outVn) * nz
+					}
+				}
+				bounced = true
+			}
+		}
+	}
+	return bounced
+}
+
+func (s *Sim) resolvePlayerObstacles(p *Player, stunned bool) {
+	if len(s.ActiveMap.Obstacles) == 0 {
+		return
+	}
+	pRad := s.playerRadius(p)
+	for _, obs := range s.ActiveMap.Obstacles {
+		if p.Y+1.8 < obs.Y || p.Y > obs.Y+obs.Height {
+			continue
+		}
+		restitution := 0.0
+		if obs.Type == "bumper" {
+			restitution = obs.Bounce
+		} else if stunned {
+			restitution = 0.3
+		}
+		if obs.Type == "box" {
+			hx := obs.Width * 0.5
+			hz := obs.Depth * 0.5
+			cx := clampFloat(p.X, obs.X-hx, obs.X+hx)
+			cz := clampFloat(p.Z, obs.Z-hz, obs.Z+hz)
+			dx := p.X - cx
+			dz := p.Z - cz
+			dist := math.Hypot(dx, dz)
+			if dist < pRad {
+				var nx, nz, pen float64
+				if dist > 1e-6 {
+					nx, nz = dx/dist, dz/dist
+					pen = pRad - dist
+				} else {
+					px := hx - math.Abs(p.X-obs.X)
+					pz := hz - math.Abs(p.Z-obs.Z)
+					if px < pz {
+						nx = 1
+						if p.X < obs.X {
+							nx = -1
+						}
+						pen = px + pRad
+					} else {
+						nz = 1
+						if p.Z < obs.Z {
+							nz = -1
+						}
+						pen = pz + pRad
+					}
+				}
+				p.X += nx * pen
+				p.Z += nz * pen
+				vn := p.VX*nx + p.VZ*nz
+				if vn < 0 {
+					p.VX -= (1 + restitution) * vn * nx
+					p.VZ -= (1 + restitution) * vn * nz
+				}
+			}
+			continue
+		}
+
+		// "cylinder" | "bumper"
+		dx := p.X - obs.X
+		dz := p.Z - obs.Z
+		dist := math.Hypot(dx, dz)
+		minDist := obs.Radius + pRad
+		if dist < minDist {
+			var nx, nz float64
+			if dist > 1e-6 {
+				nx, nz = dx/dist, dz/dist
+			} else {
+				nx, nz = 1, 0
+			}
+			p.X = obs.X + nx*minDist
+			p.Z = obs.Z + nz*minDist
+			vn := p.VX*nx + p.VZ*nz
+			if vn < 0 {
+				p.VX -= (1 + restitution) * vn * nx
+				p.VZ -= (1 + restitution) * vn * nz
+			}
 		}
 	}
 }
@@ -2649,6 +3241,7 @@ func (s *Sim) clampEntityWalls(p *Player, stunned bool) {
 			}
 		}
 	}
+	s.resolvePlayerObstacles(p, stunned)
 }
 
 func (s *Sim) checkJockeyIntercept(b *Ball) bool {
@@ -2708,14 +3301,14 @@ func (s *Sim) checkDribblePickup(b *Ball) {
 	if s.checkJockeyIntercept(b) {
 		return
 	}
-	if b.Y > s.Cfg.DribbleAndShot.BallRadius+1.4 {
+	if b.Y > s.Cfg.DribbleAndShot.BallRadius+1.2 {
 		return
 	}
 	snapR := s.Cfg.DribbleAndShot.DribbleSnapRadius
 	var best *Player
 	bestDist := snapR
 	for _, p := range s.Players {
-		if p.State != protocol.StateNormal || p.PickupCooldown > 0 {
+		if p.State != protocol.StateNormal || p.Ragdoll || p.PickupCooldown > 0 {
 			continue
 		}
 		d := math.Hypot(b.X-p.X, b.Z-p.Z)
@@ -2819,7 +3412,8 @@ func (s *Sim) checkGoalScored() {
 		shotDist = math.Max(0, math.Round(math.Hypot(goalX-b.ShotOriginX, b.Z-b.ShotOriginZ)*10)/10)
 		barDown := b.HitPostAt > 0 && (s.SimTime-b.HitPostAt) <= 1.25
 		topBins := math.Abs(b.Z) >= s.Cfg.Pitch.GoalHalfWidth-1.55 && b.Y >= 1.9
-		screamer := shotDist >= 17.5 && b.Owner == ""
+		screamerDist := s.Cfg.Pitch.HalfLength * 0.58
+		screamer := shotDist >= screamerDist && b.Owner == ""
 		isChip := b.ShotType == protocol.ShotChip && b.Owner == ""
 		isGreenCurve := b.WasPerfect && (b.ShotType == protocol.ShotCurler || b.ShotType == protocol.ShotTrivela)
 		isBanger = isMega || barDown || topBins || screamer || isChip || isGreenCurve || b.ShotIsOneTimer || b.WasPerfect
@@ -2927,7 +3521,9 @@ func (s *Sim) checkGoalScored() {
 		p.VZ = dirZ * speed
 		p.State = protocol.StateStunned
 		p.Stun = goalShockwaveStun * s.bossStunMult(p)
+		s.launchPlayerRagdoll(p, 8.0, 12.0)
 		p.Charging = false
+		p.LobCharging = false
 		p.Charge = 0
 		p.DiveTimer = 0
 		p.DiveHitSomething = false
@@ -3133,7 +3729,7 @@ func (s *Sim) isClearingShot(p *Player) bool {
 
 func normalizeShotType(st string) string {
 	switch st {
-	case protocol.ShotPower, protocol.ShotCurler, protocol.ShotTrivela, protocol.ShotChip:
+	case protocol.ShotPower, protocol.ShotCurler, protocol.ShotTrivela, protocol.ShotChip, protocol.ShotLob:
 		return st
 	default:
 		return ""
@@ -3155,40 +3751,39 @@ func curlerBendDirZ(targetZ, playerZ float64) float64 {
 	return 1.0
 }
 
-// yellowAimScatter computes a deterministic lateral target offset in
-// [-maxScatter, +maxScatter] for yellow-timed shots, biasing corner attempts
-// from distance away from the exact corner so they drift inward or wide.
-func yellowAimScatter(tick uint64, playerID string, charge, aimZ, dist, maxScatter float64) float64 {
-	if maxScatter <= 0 {
-		return 0
+func shotPitchVY(t, pitchLift float64) float64 {
+	if pitchLift < -0.05 {
+		return clampFloat(1.8+1.8*t+pitchLift*4.5, 0.8, 3.8)
 	}
-	seed := tick*0x9e3779b97f4a7c15 ^ math.Float64bits(charge) ^ (math.Float64bits(aimZ) * 0xbf58476d1ce4e5b9)
-	for i := 0; i < len(playerID); i++ {
-		seed = (seed ^ uint64(playerID[i])) * 0x94d049bb133111eb
+	if pitchLift > 0 {
+		return clampFloat(3.2+2.8*t+pitchLift*18.0, 1.0, 15.0)
 	}
-	seed ^= seed >> 30
-	seed *= 0xbf58476d1ce4e5b9
-	seed ^= seed >> 27
-	seed *= 0x94d049bb133111eb
-	seed ^= seed >> 31
-
-	sign := 1.0
-	if seed&1 == 1 {
-		sign = -1.0
-	}
-	frac := float64((seed>>8)&0xffff) / 65535.0
-	minMag := 0.35
-	if dist > 10.0 && math.Abs(aimZ) > 0.35 {
-		minMag = 0.45
-	}
-	mag := minMag + (1.0-minMag)*frac
-	distScale := clampFloat(dist/12.0, 0.45, 1.0)
-	return sign * mag * maxScatter * distScale
+	return 3.2 + 2.8*t
 }
 
 func sanitizeFloat(v float64) float64 {
 	if math.IsNaN(v) || math.IsInf(v, 0) {
 		return 0
+	}
+	return v
+}
+
+func curveSpinY(curveDir int, strength, t float64) float64 {
+	curveFrac := math.Abs(float64(curveDir)) / 5.0
+	spinMag := strength * curveFrac * (0.45 + 0.65*t)
+	sign := 1.0
+	if curveDir < 0 {
+		sign = -1.0
+	}
+	return sign * spinMag
+}
+
+func clampInt(v, minV, maxV int) int {
+	if v < minV {
+		return minV
+	}
+	if v > maxV {
+		return maxV
 	}
 	return v
 }

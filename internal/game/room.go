@@ -6,18 +6,20 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 	"unicode"
 
 	"cage-jam/internal/config"
+	"cage-jam/internal/maps"
 	"cage-jam/internal/protocol"
 )
 
 const (
 	maxRooms          = 25
-	maxPlayersPerRoom = 4
+	maxPlayersPerRoom = 8
 	maxNameLen        = 10
 	roomCodeAlphabet  = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 	simTickInterval   = time.Second / 30
@@ -31,6 +33,17 @@ var errRoomClosed = errors.New("room is closed")
 type ClientSender interface {
 	SendBytes(data []byte) bool
 	Close()
+}
+
+var botPresetNames = []string{
+	"BotMessi",
+	"BotCarlos",
+	"BotZidane",
+	"BotR9",
+	"BotMarta",
+	"BotModric",
+	"BotPele",
+	"BotBeckham",
 }
 
 type joinReq struct {
@@ -47,31 +60,41 @@ type joinResp struct {
 }
 
 type actionReq struct {
-	playerID string
-	msg      protocol.LobbyActionMsg
+	sessionID string
+	msg       protocol.LobbyActionMsg
 }
 
 type inputReq struct {
-	playerID string
-	msg      protocol.InputMsg
+	sessionID string
+	msg       protocol.InputMsg
 }
 
 // RoomManager owns the lifecycle of all active game rooms.
 type RoomManager struct {
 	mu         sync.Mutex
 	configPath string
+	mapsDir    string
+	mapReg     *maps.Registry
 	baseCfg    config.GameplayConfig
 	rooms      map[string]*Room
 }
 
-// NewRoomManager constructs a RoomManager backed by the tuning JSON file at configPath.
+// NewRoomManager constructs a RoomManager backed by the tuning JSON file at configPath
+// and the sibling maps directory at filepath.Join(filepath.Dir(configPath), "maps").
 func NewRoomManager(configPath string) *RoomManager {
 	cfg, err := config.Load(configPath)
 	if err != nil {
 		cfg = config.Default()
 	}
+	mapsDir := filepath.Join(filepath.Dir(configPath), "maps")
+	mapReg, err := maps.LoadDir(mapsDir)
+	if err != nil {
+		mapReg, _ = maps.LoadDir("")
+	}
 	return &RoomManager{
 		configPath: configPath,
+		mapsDir:    mapsDir,
+		mapReg:     mapReg,
 		baseCfg:    cfg,
 		rooms:      make(map[string]*Room, 4),
 	}
@@ -99,6 +122,7 @@ func (rm *RoomManager) JoinOrCreate(msg protocol.JoinMsg, sender ClientSender) (
 		if loaded, err := config.Load(rm.configPath); err == nil {
 			rm.baseCfg = loaded
 		}
+		_ = rm.mapReg.Reload()
 		newCode, err := rm.generateUniqueCodeLocked()
 		if err != nil {
 			rm.mu.Unlock()
@@ -220,12 +244,16 @@ type Room struct {
 	rm            *RoomManager
 	configPath    string
 	baseCfg       config.GameplayConfig
+	mapID         string
+	activeMap     maps.MapDef
 	mutator       string
 	bossEnabled   bool
 	nextPlayerSeq int
 
-	sim     *Sim
-	senders map[string]ClientSender
+	sim             *Sim
+	senders         map[string]ClientSender
+	sessionToPlayer map[string]string
+	playerToSession map[string]string
 
 	joinCh   chan joinReq
 	removeCh chan string
@@ -236,29 +264,82 @@ type Room struct {
 	done     chan struct{}
 }
 
+func buildEffectiveConfig(baseCfg config.GameplayConfig, activeMap maps.MapDef, mutatorID string) config.GameplayConfig {
+	cfg := baseCfg.Clone()
+
+	// Merge activeMap.Pitch geometry into GameplayConfig.Pitch.
+	cfg.Pitch.HalfLength = activeMap.Pitch.HalfLength
+	cfg.Pitch.HalfWidth = activeMap.Pitch.HalfWidth
+	cfg.Pitch.CornerBevel = activeMap.Pitch.CornerBevel
+	cfg.Pitch.GoalHalfWidth = activeMap.Pitch.GoalHalfWidth
+	cfg.Pitch.GoalHeight = activeMap.Pitch.GoalHeight
+	cfg.Pitch.GoalDepth = activeMap.Pitch.GoalDepth
+	cfg.Pitch.WallBounce = activeMap.Pitch.WallBounce
+
+	// Apply per-map physics multipliers.
+	gravMult := activeMap.Physics.GravityMult
+	if gravMult <= 0 {
+		gravMult = 1.0
+	}
+	fricMult := activeMap.Physics.FrictionMult
+	if fricMult <= 0 {
+		fricMult = 1.0
+	}
+	bounceMult := activeMap.Physics.BallBounceMult
+	if bounceMult <= 0 {
+		bounceMult = 1.0
+	}
+	cfg.Player.Gravity *= gravMult
+	cfg.DribbleAndShot.BallGravity *= gravMult
+	drag := (1.0 - cfg.Player.Friction) * fricMult
+	cfg.Player.Friction = clampFloat(1.0-drag, 0.05, 0.99)
+	cfg.DribbleAndShot.BallGroundBounce = clampFloat(cfg.DribbleAndShot.BallGroundBounce*bounceMult, 0.0, 0.99)
+	cfg.Pitch.WallBounce = clampFloat(cfg.Pitch.WallBounce*bounceMult, 0.05, 2.0)
+
+	// Apply map turf/stripe visuals into GameplayConfig.Style.
+	if activeMap.Visuals.TurfHex != "" {
+		cfg.Style.ArenaFloorHex = activeMap.Visuals.TurfHex
+	}
+	if activeMap.Visuals.StripeHex != "" {
+		cfg.Style.ArenaStripeHex = activeMap.Visuals.StripeHex
+	}
+
+	return ApplyMutator(cfg, mutatorID)
+}
+
 func newRoom(code string, rm *RoomManager, configPath string, baseCfg config.GameplayConfig) *Room {
-	effective := ApplyMutator(baseCfg, MutatorClassic)
+	activeMap := rm.mapReg.Default()
+	effective := buildEffectiveConfig(baseCfg, activeMap, MutatorClassic)
+	sim := NewSim(effective)
+	sim.SetMap(activeMap)
 	r := &Room{
 		code:        code,
 		rm:          rm,
 		configPath:  configPath,
 		baseCfg:     baseCfg.Clone(),
+		mapID:       activeMap.ID,
+		activeMap:   activeMap,
 		mutator:     MutatorClassic,
 		bossEnabled: baseCfg.Match.BossModeAutoEnable2v1,
-		sim:         NewSim(effective),
-		senders:     make(map[string]ClientSender, maxPlayersPerRoom),
-		joinCh:      make(chan joinReq, 8),
-		removeCh:    make(chan string, 16),
-		actionCh:    make(chan actionReq, 32),
-		inputCh:     make(chan inputReq, 128),
-		stopCh:      make(chan struct{}),
-		done:        make(chan struct{}),
+		sim:             sim,
+		senders:         make(map[string]ClientSender, maxPlayersPerRoom),
+		sessionToPlayer: make(map[string]string, maxPlayersPerRoom),
+		playerToSession: make(map[string]string, maxPlayersPerRoom),
+		joinCh:          make(chan joinReq, 8),
+		removeCh:        make(chan string, 16),
+		actionCh:        make(chan actionReq, 32),
+		inputCh:         make(chan inputReq, 128),
+		stopCh:          make(chan struct{}),
+		done:            make(chan struct{}),
 	}
 	r.sim.EmitEvent = func(ev protocol.EventMsg) {
 		r.broadcastJSON(ev)
 	}
 	r.sim.OnPhaseChange = func() {
 		r.broadcastRoomState()
+	}
+	r.sim.OnRequestControlSwitch = func(fromPlayerID, toBotID string) {
+		r.swapControl(fromPlayerID, toBotID)
 	}
 	return r
 }
@@ -269,27 +350,27 @@ func (r *Room) Code() string {
 }
 
 // HandleLobbyAction enqueues a lobby or rematch action without blocking.
-func (r *Room) HandleLobbyAction(playerID string, msg protocol.LobbyActionMsg) {
+func (r *Room) HandleLobbyAction(sessionID string, msg protocol.LobbyActionMsg) {
 	select {
-	case r.actionCh <- actionReq{playerID: playerID, msg: msg}:
+	case r.actionCh <- actionReq{sessionID: sessionID, msg: msg}:
 	case <-r.done:
 	default:
 	}
 }
 
 // HandleInput enqueues a client simulation input frame, dropping non-blockingly on overflow.
-func (r *Room) HandleInput(playerID string, msg protocol.InputMsg) {
+func (r *Room) HandleInput(sessionID string, msg protocol.InputMsg) {
 	select {
-	case r.inputCh <- inputReq{playerID: playerID, msg: msg}:
+	case r.inputCh <- inputReq{sessionID: sessionID, msg: msg}:
 	case <-r.done:
 	default:
 	}
 }
 
-// RemovePlayer schedules removal of playerID from the room.
-func (r *Room) RemovePlayer(playerID string) {
+// RemovePlayer schedules removal of the client session (and its currently controlled player) from the room.
+func (r *Room) RemovePlayer(sessionID string) {
 	select {
-	case r.removeCh <- playerID:
+	case r.removeCh <- sessionID:
 	case <-r.done:
 	}
 }
@@ -339,16 +420,18 @@ func (r *Room) run() {
 		case req := <-r.joinCh:
 			r.handleJoin(req)
 
-		case playerID := <-r.removeCh:
-			if r.handleRemove(playerID) {
+		case sessionID := <-r.removeCh:
+			if r.handleRemove(sessionID) {
 				return
 			}
 
 		case act := <-r.actionCh:
-			r.handleAction(act.playerID, act.msg)
+			r.handleAction(act.sessionID, act.msg)
 
 		case in := <-r.inputCh:
-			r.sim.SetInput(in.playerID, in.msg)
+			if playerID, ok := r.sessionToPlayer[in.sessionID]; ok {
+				r.sim.SetInput(playerID, in.msg)
+			}
 
 		case <-simTicker.C:
 			r.drainInputs()
@@ -364,7 +447,9 @@ func (r *Room) drainInputs() {
 	for {
 		select {
 		case in := <-r.inputCh:
-			r.sim.SetInput(in.playerID, in.msg)
+			if playerID, ok := r.sessionToPlayer[in.sessionID]; ok {
+				r.sim.SetInput(playerID, in.msg)
+			}
 		default:
 			return
 		}
@@ -379,48 +464,133 @@ func (r *Room) handleJoin(req joinReq) {
 
 	r.nextPlayerSeq++
 	playerID := fmt.Sprintf("p%d", r.nextPlayerSeq)
+	sessionID := playerID
 	team := r.pickJoinTeam(req.teamPref)
 
 	p := r.sim.AddPlayer(playerID, req.name, team, req.hat)
-	if len(r.sim.Players) == 1 {
+	p.IsBot = false
+	if len(r.senders) == 0 {
 		p.IsHost = true
 	}
-	r.senders[playerID] = req.sender
+	r.senders[sessionID] = req.sender
+	r.sessionToPlayer[sessionID] = playerID
+	r.playerToSession[playerID] = sessionID
 	r.recomputeBossFlags()
 
-	req.reply <- joinResp{playerID: playerID}
+	req.reply <- joinResp{playerID: sessionID}
 	r.broadcastRoomState()
 }
 
-func (r *Room) handleRemove(playerID string) bool {
-	sender, exists := r.senders[playerID]
+func (r *Room) handleRemove(sessionID string) bool {
+	sender, exists := r.senders[sessionID]
 	if !exists {
-		return len(r.sim.Players) == 0
+		return len(r.senders) == 0
 	}
-	delete(r.senders, playerID)
+	delete(r.senders, sessionID)
 	if sender != nil {
 		sender.Close()
 	}
 
-	wasHost := false
-	if p, ok := r.sim.playerByID[playerID]; ok {
-		wasHost = p.IsHost
-	}
-	r.sim.RemovePlayer(playerID)
+	playerID, hasPlayer := r.sessionToPlayer[sessionID]
+	delete(r.sessionToPlayer, sessionID)
 
-	if len(r.sim.Players) == 0 {
+	wasHost := false
+	if hasPlayer {
+		delete(r.playerToSession, playerID)
+		if p, ok := r.sim.playerByID[playerID]; ok {
+			wasHost = p.IsHost
+		}
+		r.sim.RemovePlayer(playerID)
+	}
+
+	if len(r.senders) == 0 {
 		return true
 	}
 
 	if wasHost {
-		r.sim.Players[0].IsHost = true
+		for _, p := range r.sim.Players {
+			if !p.IsBot {
+				p.IsHost = true
+				break
+			}
+		}
 	}
 	r.recomputeBossFlags()
 	r.broadcastRoomState()
 	return false
 }
 
-func (r *Room) handleAction(playerID string, msg protocol.LobbyActionMsg) {
+func (r *Room) swapControl(fromPlayerID, toBotID string) {
+	sessionID, ok := r.playerToSession[fromPlayerID]
+	if !ok {
+		return
+	}
+	fromPlayer, ok1 := r.sim.playerByID[fromPlayerID]
+	toBot, ok2 := r.sim.playerByID[toBotID]
+	if !ok1 || !ok2 || fromPlayerID == toBotID {
+		return
+	}
+	if fromPlayer.IsBot || !toBot.IsBot || toBot.Team != fromPlayer.Team {
+		return
+	}
+
+	fromPlayer.IsBot = true
+	fromPlayer.BotActionCooldown = 0.35
+	fromPlayer.BotChargeTarget = 0
+	fromPlayer.Charging = false
+	fromPlayer.LobCharging = false
+	fromPlayer.Charge = 0
+	fromPlayer.LastInput = protocol.InputMsg{}
+	fromPlayer.HasPendingSwitchPressed = false
+	fromPlayer.HasPendingShootPressed = false
+	fromPlayer.HasPendingShootReleased = false
+	fromPlayer.HasPendingLobPressed = false
+	fromPlayer.HasPendingLobReleased = false
+	fromPlayer.HasPendingPassPressed = false
+
+	toBot.IsBot = false
+	toBot.BotChargeTarget = 0
+	toBot.Charging = false
+	toBot.LobCharging = false
+	toBot.Charge = 0
+	toBot.LastInput = protocol.InputMsg{}
+	toBot.HasPendingSwitchPressed = false
+	toBot.HasPendingShootPressed = false
+	toBot.HasPendingShootReleased = false
+	toBot.HasPendingLobPressed = false
+	toBot.HasPendingLobReleased = false
+	toBot.HasPendingPassPressed = false
+
+	r.sessionToPlayer[sessionID] = toBotID
+	delete(r.playerToSession, fromPlayerID)
+	r.playerToSession[toBotID] = sessionID
+
+	if fromPlayer.IsHost {
+		fromPlayer.IsHost = false
+		toBot.IsHost = true
+	}
+
+	if sender, ok := r.senders[sessionID]; ok && sender != nil {
+		ev := protocol.EventMsg{
+			Type:       protocol.TypeEvent,
+			Event:      protocol.EventControlSwitch,
+			PlayerID:   toBotID,
+			VictimID:   fromPlayerID,
+			BannerText: "SWITCHED!",
+		}
+		if data, err := json.Marshal(ev); err == nil {
+			sender.SendBytes(data)
+		}
+	}
+
+	r.broadcastRoomState()
+}
+
+func (r *Room) handleAction(sessionID string, msg protocol.LobbyActionMsg) {
+	playerID, ok := r.sessionToPlayer[sessionID]
+	if !ok {
+		return
+	}
 	p, ok := r.sim.playerByID[playerID]
 	if !ok {
 		return
@@ -462,7 +632,28 @@ func (r *Room) handleAction(playerID string, msg protocol.LobbyActionMsg) {
 		}
 		r.mutator = mutatorID
 		if r.sim.Phase == protocol.PhaseWarmup {
-			r.sim.Cfg = ApplyMutator(r.baseCfg, r.mutator)
+			r.sim.Cfg = buildEffectiveConfig(r.baseCfg, r.activeMap, r.mutator)
+		}
+		r.broadcastRoomState()
+
+	case protocol.ActionMap:
+		if r.sim.Phase != protocol.PhaseWarmup && r.sim.Phase != protocol.PhasePostmatch {
+			return
+		}
+		mapID, ok := msg.ValueString()
+		if !ok {
+			return
+		}
+		m, exists := r.rm.mapReg.Get(mapID)
+		if !exists {
+			return
+		}
+		r.mapID = m.ID
+		r.activeMap = m
+		if r.sim.Phase == protocol.PhaseWarmup {
+			r.sim.Cfg = buildEffectiveConfig(r.baseCfg, r.activeMap, r.mutator)
+			r.sim.SetMap(r.activeMap)
+			r.sim.resetGoalies()
 		}
 		r.broadcastRoomState()
 
@@ -492,18 +683,91 @@ func (r *Room) handleAction(playerID string, msg protocol.LobbyActionMsg) {
 			return
 		}
 		r.startMatch(true)
+
+	case protocol.ActionAddBot:
+		if len(r.sim.Players) >= maxPlayersPerRoom {
+			return
+		}
+		teamPref := -1
+		if v, ok := msg.ValueInt(); ok && (v == 0 || v == 1) {
+			teamPref = v
+		}
+		team := r.pickJoinTeam(teamPref)
+		r.nextPlayerSeq++
+		botID := fmt.Sprintf("bot%d", r.nextPlayerSeq)
+		name := r.pickBotName()
+		hat := randomValidHat()
+		bot := r.sim.AddPlayer(botID, name, team, hat)
+		bot.IsBot = true
+		bot.Ready = true
+		r.recomputeBossFlags()
+		r.broadcastRoomState()
+
+	case protocol.ActionRemoveBot:
+		removed := false
+		if botID, ok := msg.ValueString(); ok && botID != "" {
+			if target, exists := r.sim.playerByID[botID]; exists && target.IsBot {
+				r.sim.RemovePlayer(botID)
+				removed = true
+			}
+		} else {
+			for i := len(r.sim.Players) - 1; i >= 0; i-- {
+				if r.sim.Players[i].IsBot {
+					r.sim.RemovePlayer(r.sim.Players[i].ID)
+					removed = true
+					break
+				}
+			}
+		}
+		if removed {
+			r.recomputeBossFlags()
+			r.broadcastRoomState()
+		}
 	}
+}
+
+func (r *Room) pickBotName() string {
+	used := make(map[string]bool, len(r.sim.Players))
+	for _, p := range r.sim.Players {
+		used[p.Name] = true
+	}
+	for _, candidate := range botPresetNames {
+		if !used[candidate] {
+			return candidate
+		}
+	}
+	return fmt.Sprintf("Bot%d", r.nextPlayerSeq)
+}
+
+func randomValidHat() string {
+	hats := protocol.ValidHats()
+	if len(hats) == 0 {
+		return "none"
+	}
+	n, err := rand.Int(rand.Reader, big.NewInt(int64(len(hats))))
+	if err != nil {
+		return hats[0]
+	}
+	return hats[n.Int64()]
 }
 
 func (r *Room) startMatch(roulette bool) {
 	if loaded, err := config.Load(r.configPath); err == nil {
 		r.baseCfg = loaded
 	}
+	_ = r.rm.mapReg.Reload()
+	if refreshed, ok := r.rm.mapReg.Get(r.mapID); ok {
+		r.activeMap = refreshed
+	} else {
+		r.activeMap = r.rm.mapReg.Default()
+		r.mapID = r.activeMap.ID
+	}
 	if roulette {
 		r.mutator = RandomMutator(r.mutator)
 	}
-	effectiveCfg := ApplyMutator(r.baseCfg, r.mutator)
+	effectiveCfg := buildEffectiveConfig(r.baseCfg, r.activeMap, r.mutator)
 	r.recomputeBossFlags()
+	r.sim.SetMap(r.activeMap)
 	r.sim.ResetMatch(effectiveCfg)
 	r.broadcastRoomState()
 
@@ -571,11 +835,12 @@ func (r *Room) broadcastRoomState() {
 			Ready:  p.Ready,
 			IsBoss: p.IsBoss,
 			IsHost: p.IsHost,
+			IsBot:  p.IsBot,
 		}
 	}
 	cfg := r.sim.Cfg
 	if r.sim.Phase == protocol.PhaseWarmup {
-		cfg = ApplyMutator(r.baseCfg, r.mutator)
+		cfg = buildEffectiveConfig(r.baseCfg, r.activeMap, r.mutator)
 	}
 	msg := protocol.RoomStateMsg{
 		Type:        protocol.TypeRoomState,
@@ -585,6 +850,9 @@ func (r *Room) broadcastRoomState() {
 		BossEnabled: r.bossEnabled,
 		Players:     players,
 		Config:      cfg,
+		MapID:       r.mapID,
+		Map:         r.activeMap.Clone(),
+		Maps:        r.rm.mapReg.ListSummaries(),
 	}
 	r.broadcastJSON(msg)
 }

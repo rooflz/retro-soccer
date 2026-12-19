@@ -34,9 +34,11 @@ func hasEvent(events []protocol.EventMsg, kind string) (protocol.EventMsg, bool)
 func TestChamferCornerReflection(t *testing.T) {
 	s := newTestSim(nil)
 	s.AddPlayer("p1", "Red", 0, "none").X = -15
-	// Drive ball squarely into the +X,+Z 45° beveled corner connecting (20,14) to (24,10).
+	// Drive ball squarely into the +X,+Z 45° beveled corner.
+	L0 := s.Cfg.Pitch.HalfLength
+	W0 := s.Cfg.Pitch.HalfWidth
 	s.Ball = Ball{
-		X: 21.5, Y: s.Cfg.DribbleAndShot.BallRadius, Z: 11.5,
+		X: L0 - 2.5, Y: s.Cfg.DribbleAndShot.BallRadius, Z: W0 - 2.5,
 		VX: 20.0, VY: 0, VZ: 20.0,
 		Active: true, LastTouchTeam: -1, PrevTouchTeam: -1,
 	}
@@ -162,13 +164,13 @@ func TestChargedShotAndMegaShot(t *testing.T) {
 		t.Fatal("expected kick event")
 	}
 
-	// 2. MEGA SHOT (Super == 100 and held >= 0.45s).
+	// 2. MEGA SHOT (Super == 100 and held >= 0.70 * ShotChargeTimeSec = 0.504s).
 	events = nil
 	p1.PickupCooldown = 0
 	p1.Super = 100
 	s.Ball.Owner = p1.ID
 	s.SetInput(p1.ID, protocol.InputMsg{ShootPressed: true, ShootHeld: true})
-	for i := 0; i < 15; i++ {
+	for i := 0; i < 16; i++ {
 		s.Step(testDt)
 		s.SetInput(p1.ID, protocol.InputMsg{ShootHeld: true})
 	}
@@ -474,8 +476,9 @@ func chargeAndShoot(s *Sim, p *Player, ticks int, shotType string, aimZ float64,
 func TestGoalAnchoredCornerAiming(t *testing.T) {
 	s := newTestSim(nil)
 	s.Goalies[1] = nil // open net to isolate aiming geometry
+	L := s.Cfg.Pitch.HalfLength
 	p1 := s.AddPlayer("p1", "Red", 0, "none")
-	p1.X, p1.Z, p1.Rot = 10, 0, math.Pi/2
+	p1.X, p1.Z, p1.Rot = L-14.0, 0, math.Pi/2
 
 	// Bottom post (+1.0).
 	chargeAndShoot(s, p1, 16, protocol.ShotPower, 1.0, true)
@@ -485,7 +488,7 @@ func TestGoalAnchoredCornerAiming(t *testing.T) {
 	posZCross := 0.0
 	for i := 0; i < 40; i++ {
 		s.Step(testDt)
-		if s.Ball.X >= s.Cfg.Pitch.HalfLength {
+		if s.Ball.X >= L {
 			posZCross = s.Ball.Z
 			break
 		}
@@ -495,7 +498,7 @@ func TestGoalAnchoredCornerAiming(t *testing.T) {
 	s2 := newTestSim(nil)
 	s2.Goalies[1] = nil // open net to isolate aiming geometry
 	p2 := s2.AddPlayer("p2", "Red", 0, "none")
-	p2.X, p2.Z, p2.Rot = 10, 0, math.Pi/2
+	p2.X, p2.Z, p2.Rot = L-14.0, 0, math.Pi/2
 	chargeAndShoot(s2, p2, 16, protocol.ShotPower, -1.0, true)
 	if s2.Ball.VZ >= -3.0 {
 		t.Fatalf("expected AimZ=-1.0 shot angled toward -Z post, got vel=(%f,%f)", s2.Ball.VX, s2.Ball.VZ)
@@ -503,7 +506,7 @@ func TestGoalAnchoredCornerAiming(t *testing.T) {
 	negZCross := 0.0
 	for i := 0; i < 40; i++ {
 		s2.Step(testDt)
-		if s2.Ball.X >= s2.Cfg.Pitch.HalfLength {
+		if s2.Ball.X >= L {
 			negZCross = s2.Ball.Z
 			break
 		}
@@ -532,79 +535,133 @@ func TestGoalAnchoredCornerAiming(t *testing.T) {
 	}
 }
 
-func TestGreenTimingBonusAndOvercharge(t *testing.T) {
-	// Early shot: 7 ticks = 0.233s -> norm ~0.32
-	var earlyEvents []protocol.EventMsg
-	sEarly := newTestSim(&earlyEvents)
-	pE := sEarly.AddPlayer("p1", "Red", 0, "none")
-	pE.X, pE.Z, pE.Rot = 4, 0, math.Pi/2
-	chargeAndShoot(sEarly, pE, 7, protocol.ShotPower, 0, true)
-	earlySpeed := math.Hypot(sEarly.Ball.VX, sEarly.Ball.VZ)
-	if sEarly.Ball.Perfect {
-		t.Fatal("early shot must not be marked Perfect")
-	}
-	if _, ok := hasEvent(earlyEvents, protocol.EventPerfectShot); ok {
-		t.Fatal("early shot must not emit perfect_shot")
-	}
-	if ev, ok := hasEvent(earlyEvents, protocol.EventKick); !ok || ev.Quality != protocol.QualityEarly {
-		t.Fatalf("expected early kick event, got ok=%v quality=%q", ok, ev.Quality)
-	}
-
-	// Green shot: 16 ticks = 0.533s -> norm ~0.74 (inside [0.68, 0.86])
-	var greenEvents []protocol.EventMsg
-	sGreen := newTestSim(&greenEvents)
-	pG := sGreen.AddPlayer("p1", "Red", 0, "none")
-	pG.X, pG.Z, pG.Rot = 4, 0, math.Pi/2
-	chargeAndShoot(sGreen, pG, 16, protocol.ShotPower, 0, true)
-	greenSpeed := math.Hypot(sGreen.Ball.VX, sGreen.Ball.VZ)
-	if !sGreen.Ball.Perfect {
-		t.Fatal("green-timed shot must set Ball.Perfect=true")
-	}
-	if _, ok := hasEvent(greenEvents, protocol.EventPerfectShot); !ok {
-		t.Fatal("expected perfect_shot event on green release")
-	}
-	if ev, ok := hasEvent(greenEvents, protocol.EventKick); !ok || ev.Quality != protocol.QualityGreen {
-		t.Fatalf("expected green kick event, got ok=%v quality=%q", ok, ev.Quality)
-	}
-
-	// Auto-release overcharge: hold past 1.05 * ShotChargeTimeSec (24 ticks = 0.80s > 0.756s)
-	var lateEvents []protocol.EventMsg
-	sLate := newTestSim(&lateEvents)
-	pL := sLate.AddPlayer("p1", "Red", 0, "none")
-	pL.X, pL.Z, pL.Rot = 4, 0, math.Pi/2
-	sLate.Ball.Owner = pL.ID
-	for i := 0; i < 26; i++ {
-		sLate.SetInput(pL.ID, protocol.InputMsg{
-			ShootPressed: i == 0,
-			ShootHeld:    true,
-			ShotType:     protocol.ShotPower,
-			AimZ:         0,
-			HasAim:       true,
+func TestMonotonicPowerScalingAndHoldAtMax(t *testing.T) {
+	shootAtNorm := func(norm float64) (*Sim, []protocol.EventMsg) {
+		var events []protocol.EventMsg
+		s := newTestSim(&events)
+		s.Goalies[1] = nil
+		p := s.AddPlayer("p1", "Red", 0, "none")
+		p.X, p.Z, p.Rot = 4, 0, math.Pi/2
+		s.Ball.Owner = p.ID
+		p.Charging = true
+		p.Charge = norm * s.Cfg.DribbleAndShot.ShotChargeTimeSec
+		s.SetInput(p.ID, protocol.InputMsg{
+			HasLookAim:    true,
+			AimYaw:        math.Pi / 2,
+			AimPitch:      0,
+			ShootReleased: true,
 		})
-		sLate.Step(testDt)
-		if sLate.Ball.Owner == "" {
-			break
+		s.Step(testDt)
+		return s, events
+	}
+
+	sLow, evLow := shootAtNorm(0.1)
+	sMid, evMid := shootAtNorm(0.5)
+	sMax, evMax := shootAtNorm(1.0)
+
+	lowSpeed := math.Hypot(sLow.Ball.VX, sLow.Ball.VZ)
+	midSpeed := math.Hypot(sMid.Ball.VX, sMid.Ball.VZ)
+	maxSpeed := math.Hypot(sMax.Ball.VX, sMax.Ball.VZ)
+
+	if !(lowSpeed < midSpeed && midSpeed < maxSpeed) {
+		t.Fatalf("expected strictly monotonic shot speeds: t=0.1 (%.2f) < t=0.5 (%.2f) < t=1.0 (%.2f)",
+			lowSpeed, midSpeed, maxSpeed)
+	}
+
+	// Pinpoint accuracy: zero lateral scatter at every charge level when aiming straight along +X.
+	for name, sim := range map[string]*Sim{"t=0.1": sLow, "t=0.5": sMid, "t=1.0": sMax} {
+		if math.Abs(sim.Ball.VZ) > 1e-6 {
+			t.Fatalf("expected zero lateral scatter for %s straight shot, got VZ=%.6f", name, sim.Ball.VZ)
 		}
 	}
-	if sLate.Ball.Owner != "" {
-		t.Fatal("expected overcharged shot to auto-release")
+
+	// No blunder or perfect_shot popup events emitted; clean EventKick emitted for all tiers.
+	for name, evs := range map[string][]protocol.EventMsg{"t=0.1": evLow, "t=0.5": evMid, "t=1.0": evMax} {
+		if _, ok := hasEvent(evs, protocol.EventShotBlunder); ok {
+			t.Fatalf("did not expect shot_blunder for %s", name)
+		}
+		if _, ok := hasEvent(evs, protocol.EventPerfectShot); ok {
+			t.Fatalf("did not expect perfect_shot for %s", name)
+		}
+		if _, ok := hasEvent(evs, protocol.EventKick); !ok {
+			t.Fatalf("expected kick event for %s", name)
+		}
 	}
-	lateSpeed := math.Hypot(sLate.Ball.VX, sLate.Ball.VZ)
-	if sLate.Ball.Perfect {
-		t.Fatal("overcharged shot must not be marked Perfect")
+	if !sMax.Ball.Perfect || !sMax.Ball.WasPerfect {
+		t.Fatalf("expected full-power shot (t=1.0) to set Perfect/WasPerfect for flair & banger goals")
 	}
-	if ev, ok := hasEvent(lateEvents, protocol.EventShotBlunder); !ok || ev.Quality != protocol.QualityLate || ev.BlunderType == "" {
-		t.Fatalf("expected late shot_blunder event on overcharge, got ok=%v quality=%q blunderType=%q", ok, ev.Quality, ev.BlunderType)
+	if sLow.Ball.Perfect || sMid.Ball.Perfect {
+		t.Fatalf("did not expect partial shots to set Perfect: low=%v mid=%v", sLow.Ball.Perfect, sMid.Ball.Perfect)
 	}
 
-	if !(greenSpeed > earlySpeed && greenSpeed > lateSpeed) {
-		t.Fatalf("expected greenSpeed (%f) > earlySpeed (%f) and lateSpeed (%f)", greenSpeed, earlySpeed, lateSpeed)
+	// Holding well past ShotChargeTimeSec clamps cleanly at 100% without auto-releasing or blundering.
+	var holdEvents []protocol.EventMsg
+	sHold := newTestSim(&holdEvents)
+	pH := sHold.AddPlayer("p1", "Red", 0, "none")
+	pH.X, pH.Z, pH.Rot = 4, 0, math.Pi/2
+	sHold.Ball.Owner = pH.ID
+	for i := 0; i < 40; i++ {
+		sHold.SetInput(pH.ID, protocol.InputMsg{
+			HasLookAim:   true,
+			AimYaw:       math.Pi / 2,
+			AimPitch:     0,
+			ShootPressed: i == 0,
+			ShootHeld:    true,
+		})
+		sHold.Step(testDt)
+	}
+	if sHold.Ball.Owner != pH.ID {
+		t.Fatalf("expected ball to remain held cleanly at 100%% charge without auto-releasing, owner=%q", sHold.Ball.Owner)
+	}
+	if math.Abs(pH.Charge-sHold.Cfg.DribbleAndShot.ShotChargeTimeSec) > 1e-6 {
+		t.Fatalf("expected charge clamped at ShotChargeTimeSec (%.3f), got %.6f", sHold.Cfg.DribbleAndShot.ShotChargeTimeSec, pH.Charge)
+	}
+	if _, ok := hasEvent(holdEvents, protocol.EventShotBlunder); ok {
+		t.Fatal("did not expect shot_blunder while holding at 100%% charge")
+	}
+
+	// Releasing after holding past max fires cleanly at full MaxShotSpeed with zero scatter.
+	sHold.SetInput(pH.ID, protocol.InputMsg{
+		HasLookAim:    true,
+		AimYaw:        math.Pi / 2,
+		AimPitch:      0,
+		ShootReleased: true,
+	})
+	sHold.Step(testDt)
+	heldMaxSpeed := math.Hypot(sHold.Ball.VX, sHold.Ball.VZ)
+	if math.Abs(heldMaxSpeed-sHold.Cfg.DribbleAndShot.MaxShotSpeed) > 0.25 {
+		t.Fatalf("expected max-hold release speed ~%.2f, got %.2f", sHold.Cfg.DribbleAndShot.MaxShotSpeed, heldMaxSpeed)
+	}
+	if math.Abs(sHold.Ball.VZ) > 1e-6 {
+		t.Fatalf("expected zero lateral scatter after max hold release, got VZ=%.6f", sHold.Ball.VZ)
+	}
+	if _, ok := hasEvent(holdEvents, protocol.EventShotBlunder); ok {
+		t.Fatal("did not expect shot_blunder on release after max hold")
 	}
 }
 
-func TestOneTimerVolleyWidensGreenWindow(t *testing.T) {
+func TestOneTimerVolleyPowerBoost(t *testing.T) {
+	// Normal shot at t=1.0 without a preceding pass.
+	sBase := newTestSim(nil)
+	sBase.Goalies[1] = nil
+	pb := sBase.AddPlayer("p1", "Red", 0, "none")
+	pb.X, pb.Z, pb.Rot = 6, 0, math.Pi/2
+	sBase.Ball.Owner = pb.ID
+	pb.Charging = true
+	pb.Charge = sBase.Cfg.DribbleAndShot.ShotChargeTimeSec
+	sBase.SetInput(pb.ID, protocol.InputMsg{
+		HasLookAim:    true,
+		AimYaw:        math.Pi / 2,
+		AimPitch:      0,
+		ShootReleased: true,
+	})
+	sBase.Step(testDt)
+	baseSpeed := math.Hypot(sBase.Ball.VX, sBase.Ball.VZ)
+
+	// One-Timer shot right after receiving a teammate pass gets +15% power boost.
 	var events []protocol.EventMsg
 	s := newTestSim(&events)
+	s.Goalies[1] = nil
 	p1 := s.AddPlayer("p1", "Red1", 0, "none")
 	p2 := s.AddPlayer("p2", "Red2", 0, "none")
 	p1.X, p1.Z, p1.Rot = 2, 5, math.Pi/2
@@ -620,29 +677,41 @@ func TestOneTimerVolleyWidensGreenWindow(t *testing.T) {
 		t.Fatalf("expected p2 to receive pass, owner=%q", s.Ball.Owner)
 	}
 
-	// Shoot at norm ~0.63 (13.6 ticks -> set exact Charge=0.4536 on release),
-	// which is below normal 0.68 green start but inside one-timer widened window [0.60, 0.94]!
 	p2.Charging = true
-	p2.Charge = 0.63 * s.Cfg.DribbleAndShot.ShotChargeTimeSec
-	p2.ShotType = protocol.ShotPower
-	s.SetInput(p2.ID, protocol.InputMsg{ShootReleased: true, ShotType: protocol.ShotPower, HasAim: true, AimZ: 0})
+	p2.Charge = s.Cfg.DribbleAndShot.ShotChargeTimeSec
+	s.SetInput(p2.ID, protocol.InputMsg{
+		HasLookAim:    true,
+		AimYaw:        math.Pi / 2,
+		AimPitch:      0,
+		ShootReleased: true,
+	})
 	s.Step(testDt)
 
-	if !s.Ball.Perfect {
-		t.Fatal("expected one-timer shot at 0.63 normCharge to hit widened green window")
+	oneTimerSpeed := math.Hypot(s.Ball.VX, s.Ball.VZ)
+	wantRatio := 1.15
+	gotRatio := oneTimerSpeed / baseSpeed
+	if math.Abs(gotRatio-wantRatio) > 0.02 {
+		t.Fatalf("expected one-timer speed boost ~%.2fx (base=%.2f oneTimer=%.2f), got %.3fx",
+			wantRatio, baseSpeed, oneTimerSpeed, gotRatio)
 	}
-	if _, ok := hasEvent(events, protocol.EventPerfectShot); !ok {
-		t.Fatal("expected perfect_shot event on one-timer volley")
+	if !s.Ball.ShotIsOneTimer || !s.Ball.Perfect || !s.Ball.WasPerfect {
+		t.Fatalf("expected one-timer metadata and Perfect/WasPerfect flags, isOneTimer=%v perfect=%v wasPerfect=%v",
+			s.Ball.ShotIsOneTimer, s.Ball.Perfect, s.Ball.WasPerfect)
+	}
+	if _, ok := hasEvent(events, protocol.EventPerfectShot); ok {
+		t.Fatal("did not expect EventPerfectShot popup on one-timer volley")
 	}
 }
 
 func TestCurlerInwardAndTrivelaOutwardLateBreak(t *testing.T) {
-	// 1. Inside-foot Curler from (10, 0) aiming bottom corner (+1.0):
+	// 1. Inside-foot Curler from 14m out aiming bottom corner (+1.0):
 	// starts wider (+Z) than straight line and curves inward (-Z) with negative SpinY.
 	sCurl := newTestSim(nil)
 	sCurl.Goalies[1] = nil
+	L := sCurl.Cfg.Pitch.HalfLength
+	targetPostZ := sCurl.Cfg.Pitch.GoalHalfWidth - (sCurl.Cfg.DribbleAndShot.BallRadius + goalPostRadius + 0.07)
 	pC := sCurl.AddPlayer("p1", "Red", 0, "none")
-	pC.X, pC.Z, pC.Rot = 10, 0, math.Pi/2
+	pC.X, pC.Z, pC.Rot = L-14.0, 0, math.Pi/2
 	chargeAndShoot(sCurl, pC, 16, protocol.ShotCurler, 1.0, true)
 
 	if sCurl.Ball.ShotType != protocol.ShotCurler {
@@ -652,7 +721,7 @@ func TestCurlerInwardAndTrivelaOutwardLateBreak(t *testing.T) {
 		t.Fatalf("expected negative SpinY (bending inward -Z) for bottom-corner curler, got %f", sCurl.Ball.SpinY)
 	}
 	startVZ := sCurl.Ball.VZ
-	straightVZ := sCurl.Ball.VX * (4.15 / 14.0)
+	straightVZ := sCurl.Ball.VX * (targetPostZ / 14.0)
 	if startVZ <= straightVZ {
 		t.Fatalf("expected curler to launch wider (+Z) than straight line (%f), got VZ=%f", straightVZ, startVZ)
 	}
@@ -663,12 +732,12 @@ func TestCurlerInwardAndTrivelaOutwardLateBreak(t *testing.T) {
 		t.Fatalf("expected curler VZ to bend inward (-Z) during flight: startVZ=%f now=%f", startVZ, sCurl.Ball.VZ)
 	}
 
-	// 2. Outside-foot Trivela from (0, 0) aiming bottom corner (+1.0):
+	// 2. Outside-foot Trivela from 24m out aiming bottom corner (+1.0):
 	// starts inside (smaller +Z than straight line) and whips sharply outward (+Z) after 0.14s.
 	sTriv := newTestSim(nil)
 	sTriv.Goalies[1] = nil
 	pT := sTriv.AddPlayer("p1", "Red", 0, "none")
-	pT.X, pT.Z, pT.Rot = 0, 0, math.Pi/2
+	pT.X, pT.Z, pT.Rot = L-24.0, 0, math.Pi/2
 	chargeAndShoot(sTriv, pT, 16, protocol.ShotTrivela, 1.0, true)
 
 	if sTriv.Ball.ShotType != protocol.ShotTrivela {
@@ -678,7 +747,7 @@ func TestCurlerInwardAndTrivelaOutwardLateBreak(t *testing.T) {
 		t.Fatalf("expected positive SpinY (bending outward +Z) for bottom-corner trivela, got %f", sTriv.Ball.SpinY)
 	}
 	trivStartVZ := sTriv.Ball.VZ
-	trivStraightVZ := sTriv.Ball.VX * (4.15 / 24.0)
+	trivStraightVZ := sTriv.Ball.VX * (targetPostZ / 24.0)
 	if trivStartVZ >= trivStraightVZ {
 		t.Fatalf("expected trivela to launch inside straight line (%f), got VZ=%f", trivStraightVZ, trivStartVZ)
 	}
@@ -708,11 +777,11 @@ func TestChipArcsOverStandingKeeperAndScores(t *testing.T) {
 	var events []protocol.EventMsg
 	s := newTestSim(&events)
 	p1 := s.AddPlayer("p1", "Red", 0, "none")
-	p1.X, p1.Z, p1.Rot = 14, 0, math.Pi/2
+	p1.X, p1.Z, p1.Rot = s.Cfg.Pitch.HalfLength-14.0, 0, math.Pi/2
 	g := s.Goalies[1]
 	g.Z = 0
 
-	// Green chip from 10m out against standing keeper at center.
+	// Green chip from 14m out against standing keeper at center.
 	chargeAndShoot(s, p1, 16, protocol.ShotChip, 0, true)
 	if s.Ball.ShotType != protocol.ShotChip {
 		t.Fatalf("expected ShotType=chip, got %q", s.Ball.ShotType)
@@ -774,7 +843,7 @@ func TestPostHitEmitsEventAndBarDownBanger(t *testing.T) {
 	p1 := s.AddPlayer("p1", "Red", 0, "none")
 	p1.X, p1.Z = 16.0, 0
 	s.Ball = Ball{
-		X: L - 0.5, Y: GH - 0.25, Z: 0,
+		X: L - 0.75, Y: GH - 0.25, Z: 0,
 		VX: 28.0, VY: 2.0, VZ: 0,
 		ShotOriginX: 16.0, ShotOriginZ: 0,
 		Active: true, LastTouchID: p1.ID, LastTouchTeam: 0, PrevTouchTeam: -1,
@@ -833,23 +902,24 @@ func TestScreamerAndTopBinsBangerDetection(t *testing.T) {
 			ev.IsBanger, ev.ShotDist, ev.BangerTag, ev.BannerText)
 	}
 
-	// 2. End-to-end charged green curler from >17.5m keeps WasPerfect/ShotOrigin and scores a banger.
+	// 2. End-to-end charged green curler from >52.2m (0.58 * HalfLength) keeps WasPerfect/ShotOrigin and scores a banger.
 	var curlEvents []protocol.EventMsg
 	s2 := newTestSim(&curlEvents)
 	s2.Goalies[1] = nil
 	p2 := s2.AddPlayer("p1", "Red", 0, "none")
-	p2.X, p2.Z, p2.Rot = 4.0, 0, math.Pi/2
+	p2.X, p2.Z, p2.Rot = L-55.0, 0, math.Pi/2
 	chargeAndShoot(s2, p2, 16, protocol.ShotCurler, 0.7, true)
-	for i := 0; i < 45 && s2.Phase == protocol.PhasePlaying; i++ {
+	for i := 0; i < 100 && s2.Phase == protocol.PhasePlaying; i++ {
 		s2.Step(testDt)
 	}
 	curlEv, ok := hasEvent(curlEvents, protocol.EventGoalScored)
 	if !ok {
 		t.Fatalf("expected long-range green curler to score, phase=%s ball=(%f,%f,%f)", s2.Phase, s2.Ball.X, s2.Ball.Y, s2.Ball.Z)
 	}
-	if !curlEv.IsBanger || curlEv.ShotDist < 17.5 || curlEv.BangerTag == "" {
-		t.Fatalf("expected banger on long-range green curler, got isBanger=%v dist=%f tag=%q",
-			curlEv.IsBanger, curlEv.ShotDist, curlEv.BangerTag)
+	screamerDist := s2.Cfg.Pitch.HalfLength * 0.58
+	if !curlEv.IsBanger || curlEv.ShotDist < screamerDist || curlEv.BangerTag == "" {
+		t.Fatalf("expected banger on long-range green curler, got isBanger=%v dist=%f want>=%f tag=%q",
+			curlEv.IsBanger, curlEv.ShotDist, screamerDist, curlEv.BangerTag)
 	}
 }
 
@@ -999,7 +1069,7 @@ func TestSlideTackleDispossessesAndBlocksShot(t *testing.T) {
 	events = nil
 	s2 := newTestSim(&events)
 	d2 := s2.AddPlayer("p2", "Blue", 1, "none")
-	d2.X, d2.Z, d2.Rot = 12.0, 2.0, math.Pi // facing -Z toward the shot path
+	d2.X, d2.Z, d2.Rot = 12.0, 1.8, math.Pi // facing -Z toward the shot path
 	s2.Ball = Ball{
 		X: 12.0, Y: 0.9, Z: 0.0,
 		VX: 28.0, VY: 0.0, VZ: 0.0,
@@ -1087,224 +1157,455 @@ func TestJockeyBeatsJukeAndInterceptsPass(t *testing.T) {
 	}
 }
 
-func TestAwfulEarlyAndLateTriggerComedyBlunders(t *testing.T) {
-	// 1. Awful Early (< 0.24) triggers both trickle and whiff blunders and increments ShotBlunders.
-	seenEarlyTypes := map[string]bool{}
-	for attempt := 0; attempt < 2; attempt++ {
-		var events []protocol.EventMsg
-		s := newTestSim(&events)
+func TestLookToAimPitchControlsElevation(t *testing.T) {
+	shootAtPitch := func(pitch, norm float64) *Sim {
+		s := newTestSim(nil)
 		s.Goalies[1] = nil
-		s.Tick = uint64(attempt) // vary pick = (Tick + len(ID) + ShotBlunders) % 2
-		p := s.AddPlayer("p1", "Red", 0, "none")
-		p.X, p.Z, p.Rot = 8, 0, math.Pi/2
-		s.Ball.Owner = p.ID
-		p.Charging = true
-		p.Charge = 0.10 * s.Cfg.DribbleAndShot.ShotChargeTimeSec
-		p.ShotType = protocol.ShotPower
-		s.SetInput(p.ID, protocol.InputMsg{ShootReleased: true, ShotType: protocol.ShotPower, HasAim: true, AimZ: 0})
-		s.Step(testDt)
-
-		ev, ok := hasEvent(events, protocol.EventShotBlunder)
-		if !ok {
-			t.Fatalf("attempt %d: expected shot_blunder event for awful early shot", attempt)
-		}
-		if ev.Quality != protocol.QualityAwfulEarly {
-			t.Fatalf("attempt %d: quality = %q, want %q", attempt, ev.Quality, protocol.QualityAwfulEarly)
-		}
-		if p.Stats.ShotBlunders != 1 {
-			t.Fatalf("attempt %d: expected ShotBlunders=1, got %d", attempt, p.Stats.ShotBlunders)
-		}
-		if _, kicked := hasEvent(events, protocol.EventKick); kicked {
-			t.Fatalf("attempt %d: awful early blunder must not emit EventKick", attempt)
-		}
-		if s.Ball.Owner != "" || p.PickupCooldown < 0.50 {
-			t.Fatalf("attempt %d: expected ball released with pickup cooldown >= 0.50, owner=%q cd=%.2f", attempt, s.Ball.Owner, p.PickupCooldown)
-		}
-		spd := math.Hypot(s.Ball.VX, s.Ball.VZ)
-		switch ev.BlunderType {
-		case protocol.BlunderTrickle:
-			if p.State != protocol.StateSlideRecover || spd > 6.0 {
-				t.Fatalf("early trickle unexpected state=%s spd=%.2f", p.State, spd)
-			}
-		case protocol.BlunderWhiff:
-			if p.State != protocol.StateBellyFlop || spd > 3.5 {
-				t.Fatalf("early whiff unexpected state=%s spd=%.2f", p.State, spd)
-			}
-		default:
-			t.Fatalf("unexpected early blunderType %q", ev.BlunderType)
-		}
-		seenEarlyTypes[ev.BlunderType] = true
-	}
-	if !seenEarlyTypes[protocol.BlunderTrickle] || !seenEarlyTypes[protocol.BlunderWhiff] {
-		t.Fatalf("expected both trickle and whiff early blunders, got %+v", seenEarlyTypes)
-	}
-
-	// Warmup blunders must not increment ShotBlunders.
-	var warmEvents []protocol.EventMsg
-	sWarm := newTestSim(&warmEvents)
-	sWarm.Phase = protocol.PhaseWarmup
-	pWarm := sWarm.AddPlayer("p1", "Red", 0, "none")
-	pWarm.X, pWarm.Z, pWarm.Rot = 8, 0, math.Pi/2
-	sWarm.Ball.Owner = pWarm.ID
-	pWarm.Charging = true
-	pWarm.Charge = 0.08 * sWarm.Cfg.DribbleAndShot.ShotChargeTimeSec
-	pWarm.ShotType = protocol.ShotPower
-	sWarm.SetInput(pWarm.ID, protocol.InputMsg{ShootReleased: true, ShotType: protocol.ShotPower, HasAim: true, AimZ: 0})
-	sWarm.Step(testDt)
-	if pWarm.Stats.ShotBlunders != 0 {
-		t.Fatalf("expected ShotBlunders=0 in WARMUP, got %d", pWarm.Stats.ShotBlunders)
-	}
-
-	// 2. Awful Late (>= 0.94) triggers whiff, shank, and trickle comedy fails.
-	seenLateTypes := map[string]bool{}
-	for attempt := 0; attempt < 3; attempt++ {
-		var events []protocol.EventMsg
-		s := newTestSim(&events)
-		s.Goalies[1] = nil
-		s.Tick = uint64(attempt) // vary pick = (Tick + len(ID) + ShotBlunders) % 3
-		p := s.AddPlayer("p1", "Red", 0, "none")
-		p.X, p.Z, p.Rot = 8, 0, math.Pi/2
-		s.Ball.Owner = p.ID
-		p.Charging = true
-		p.Charge = 0.98 * s.Cfg.DribbleAndShot.ShotChargeTimeSec
-		p.ShotType = protocol.ShotPower
-		s.SetInput(p.ID, protocol.InputMsg{ShootReleased: true, ShotType: protocol.ShotPower, HasAim: true, AimZ: 0})
-		s.Step(testDt)
-
-		ev, ok := hasEvent(events, protocol.EventShotBlunder)
-		if !ok {
-			t.Fatalf("attempt %d: expected shot_blunder event for awful late shot", attempt)
-		}
-		if ev.Quality != protocol.QualityLate {
-			t.Fatalf("attempt %d: quality = %q, want %q", attempt, ev.Quality, protocol.QualityLate)
-		}
-		if p.Stats.ShotBlunders != 1 {
-			t.Fatalf("attempt %d: expected ShotBlunders=1, got %d", attempt, p.Stats.ShotBlunders)
-		}
-		spd := math.Hypot(s.Ball.VX, s.Ball.VZ)
-		switch ev.BlunderType {
-		case protocol.BlunderWhiff:
-			if p.State != protocol.StateBellyFlop || spd > 3.0 {
-				t.Fatalf("late whiff unexpected state=%s spd=%.2f", p.State, spd)
-			}
-		case protocol.BlunderShank:
-			if p.State != protocol.StateSlideRecover || p.VX >= 0 {
-				t.Fatalf("late shank expected backward recoil in SLIDE_RECOVER, got state=%s vx=%.2f", p.State, p.VX)
-			}
-			// Ball must fly ~42 deg off-target and rocket upward (VY ~ 19.5 before 1 tick of gravity).
-			angleDeg := math.Abs(math.Atan2(s.Ball.VZ, s.Ball.VX) * 180.0 / math.Pi)
-			if angleDeg < 35.0 || s.Ball.VY < 17.0 || spd < 18.0 || spd > 21.0 {
-				t.Fatalf("late shank trajectory wrong: angleDeg=%.1f spd=%.2f vy=%.2f", angleDeg, spd, s.Ball.VY)
-			}
-		case protocol.BlunderTrickle:
-			if p.State != protocol.StateSlideRecover || spd > 5.5 {
-				t.Fatalf("late trickle unexpected state=%s spd=%.2f", p.State, spd)
-			}
-		default:
-			t.Fatalf("unexpected late blunderType %q", ev.BlunderType)
-		}
-		seenLateTypes[ev.BlunderType] = true
-	}
-	if !seenLateTypes[protocol.BlunderWhiff] || !seenLateTypes[protocol.BlunderShank] || !seenLateTypes[protocol.BlunderTrickle] {
-		t.Fatalf("expected all 3 late blunder types (whiff, shank, trickle), got %+v", seenLateTypes)
-	}
-
-	// 3. Mega Shot still fires in [0.60, 0.96] (even at 0.95 >= overchargeThreshold 0.94),
-	// whereas holding past 0.96 (0.98) blunders without wasting Super.
-	var megaEvents []protocol.EventMsg
-	sMega := newTestSim(&megaEvents)
-	pM := sMega.AddPlayer("p1", "Red", 0, "none")
-	pM.X, pM.Z, pM.Rot = 4, 0, math.Pi/2
-	pM.Super = 100.0
-	sMega.Ball.Owner = pM.ID
-	pM.Charging = true
-	pM.Charge = 0.95 * sMega.Cfg.DribbleAndShot.ShotChargeTimeSec
-	pM.ShotType = protocol.ShotPower
-	sMega.SetInput(pM.ID, protocol.InputMsg{ShootReleased: true, ShotType: protocol.ShotPower, HasAim: true, AimZ: 0})
-	sMega.Step(testDt)
-	if _, ok := hasEvent(megaEvents, protocol.EventMegaShot); !ok || !sMega.Ball.Mega || pM.Super != 0 {
-		t.Fatalf("expected Mega Shot to fire at normCharge=0.95, mega=%v super=%.1f", sMega.Ball.Mega, pM.Super)
-	}
-
-	var lateMegaEvents []protocol.EventMsg
-	sLateMega := newTestSim(&lateMegaEvents)
-	pLM := sLateMega.AddPlayer("p1", "Red", 0, "none")
-	pLM.X, pLM.Z, pLM.Rot = 4, 0, math.Pi/2
-	pLM.Super = 100.0
-	sLateMega.Ball.Owner = pLM.ID
-	pLM.Charging = true
-	pLM.Charge = 0.98 * sLateMega.Cfg.DribbleAndShot.ShotChargeTimeSec
-	pLM.ShotType = protocol.ShotPower
-	sLateMega.SetInput(pLM.ID, protocol.InputMsg{ShootReleased: true, ShotType: protocol.ShotPower, HasAim: true, AimZ: 0})
-	sLateMega.Step(testDt)
-	if _, ok := hasEvent(lateMegaEvents, protocol.EventShotBlunder); !ok || pLM.Super != 100.0 {
-		t.Fatalf("expected overcooked shot (>0.96) to blunder without wasting Super, super=%.1f", pLM.Super)
-	}
-}
-
-func TestYellowTimingHasLowerPowerCurveAndScatter(t *testing.T) {
-	shootAtNorm := func(norm float64, shotType string, aimZ float64) (*Sim, []protocol.EventMsg) {
-		var events []protocol.EventMsg
-		s := newTestSim(&events)
-		s.Goalies[1] = nil
-		s.Tick = 10
 		p := s.AddPlayer("p1", "Red", 0, "none")
 		p.X, p.Z, p.Rot = 0, 0, math.Pi/2
 		s.Ball.Owner = p.ID
 		p.Charging = true
 		p.Charge = norm * s.Cfg.DribbleAndShot.ShotChargeTimeSec
-		p.ShotType = shotType
-		s.SetInput(p.ID, protocol.InputMsg{ShootReleased: true, ShotType: shotType, HasAim: true, AimZ: aimZ})
+		s.SetInput(p.ID, protocol.InputMsg{
+			HasLookAim:    true,
+			AimYaw:        math.Pi / 2,
+			AimPitch:      pitch,
+			ShootReleased: true,
+		})
+		s.Step(testDt)
+		return s
+	}
+
+	// Note: 1 tick of gravity + SpinDip=3.5 pulls VY down by (24.0 + 3.5)/30 = 0.917 m/s on launch tick.
+	sLow := shootAtPitch(-0.25, 0.6)
+	sLevel := shootAtPitch(0.0, 0.6)
+	sHigh := shootAtPitch(0.40, 0.6)
+
+	if sLow.Ball.VY >= 2.2 {
+		t.Fatalf("expected low driven ground shot looking down, got VY=%.2f", sLow.Ball.VY)
+	}
+	if sLevel.Ball.VY < 3.5 || sLevel.Ball.VY > 5.2 {
+		t.Fatalf("expected mid-height shot looking level, got VY=%.2f", sLevel.Ball.VY)
+	}
+	if sHigh.Ball.VY < 9.5 || sHigh.Ball.VY > 15.0 {
+		t.Fatalf("expected high lofted shot looking up, got VY=%.2f", sHigh.Ball.VY)
+	}
+	if !(sLow.Ball.VY < sLevel.Ball.VY && sLevel.Ball.VY < sHigh.Ball.VY) {
+		t.Fatalf("expected elevation ordering low (%.2f) < level (%.2f) < high (%.2f)",
+			sLow.Ball.VY, sLevel.Ball.VY, sHigh.Ball.VY)
+	}
+}
+
+func TestLookToAimShootingAndQECurveSpin(t *testing.T) {
+	shootLook := func(yaw, pitch float64, curveDir int, normCharge float64) (*Sim, []protocol.EventMsg) {
+		var events []protocol.EventMsg
+		s := newTestSim(&events)
+		s.Goalies[1] = nil
+		p := s.AddPlayer("p1", "Red", 0, "none")
+		p.X, p.Z, p.Rot = 0, 0, yaw
+		p.AimYaw, p.AimPitch = yaw, pitch
+		s.Ball.Owner = p.ID
+		p.Charging = true
+		p.Charge = normCharge * s.Cfg.DribbleAndShot.ShotChargeTimeSec
+		s.SetInput(p.ID, protocol.InputMsg{
+			HasLookAim:    true,
+			AimYaw:        yaw,
+			AimPitch:      pitch,
+			CurveDir:      curveDir,
+			ShootReleased: true,
+		})
 		s.Step(testDt)
 		return s, events
 	}
 
-	// Power shots: compare Early Yellow (0.45), Green (0.75), Late Yellow (0.91).
-	sEarly, evEarly := shootAtNorm(0.45, protocol.ShotPower, 0.0)
-	sGreen, evGreen := shootAtNorm(0.75, protocol.ShotPower, 0.0)
-	sLateY, evLateY := shootAtNorm(0.91, protocol.ShotPower, 0.0)
-
-	if ev, ok := hasEvent(evEarly, protocol.EventKick); !ok || ev.Quality != protocol.QualityEarly {
-		t.Fatalf("expected EventKick(early) at 0.45, got ok=%v quality=%q", ok, ev.Quality)
-	}
-	if ev, ok := hasEvent(evGreen, protocol.EventKick); !ok || ev.Quality != protocol.QualityGreen {
-		t.Fatalf("expected EventKick(green) at 0.75, got ok=%v quality=%q", ok, ev.Quality)
-	}
-	if ev, ok := hasEvent(evLateY, protocol.EventKick); !ok || ev.Quality != protocol.QualityLateYellow {
-		t.Fatalf("expected EventKick(late_yellow) at 0.91, got ok=%v quality=%q", ok, ev.Quality)
+	// 1. AimYaw launches directly along (sin(yaw), cos(yaw)) regardless of goal direction.
+	yaw := math.Pi/2 + 0.35
+	sYaw, _ := shootLook(yaw, 0.0, 0, 0.75)
+	gotYaw := math.Atan2(sYaw.Ball.VX, sYaw.Ball.VZ)
+	if math.Abs(gotYaw-yaw) > 0.05 {
+		t.Fatalf("expected shot direction yaw=%.3f, got %.3f (vx=%.2f vz=%.2f)", yaw, gotYaw, sYaw.Ball.VX, sYaw.Ball.VZ)
 	}
 
-	earlySpd := math.Hypot(sEarly.Ball.VX, sEarly.Ball.VZ)
-	greenSpd := math.Hypot(sGreen.Ball.VX, sGreen.Ball.VZ)
-	lateYSpd := math.Hypot(sLateY.Ball.VX, sLateY.Ball.VZ)
-	if !(earlySpd < greenSpd && lateYSpd < greenSpd) {
-		t.Fatalf("expected yellow speeds (early=%.2f lateY=%.2f) < greenSpeed (%.2f)", earlySpd, lateYSpd, greenSpd)
+	// 2. AimPitch controls vertical loft: looking down (-0.2) < level (0.0) < looking up (+0.35).
+	sDown, _ := shootLook(math.Pi/2, -0.2, 0, 0.75)
+	sFlat, _ := shootLook(math.Pi/2, 0.0, 0, 0.75)
+	sUp, _ := shootLook(math.Pi/2, 0.35, 0, 0.75)
+	if !(sDown.Ball.VY < sFlat.Ball.VY && sFlat.Ball.VY < sUp.Ball.VY) {
+		t.Fatalf("expected pitch loft ordering down (%.2f) < flat (%.2f) < up (%.2f)",
+			sDown.Ball.VY, sFlat.Ball.VY, sUp.Ball.VY)
 	}
 
-	// Green straight shot (aimZ=0) has pinpoint zero scatter; yellow shots scatter laterally.
-	if math.Abs(sGreen.Ball.VZ) > 0.05 {
-		t.Fatalf("expected pinpoint green power shot (VZ ~ 0), got VZ=%.3f", sGreen.Ball.VZ)
+	// 3. Q (CurveDir=-3) bends LEFT (-Z when attacking +X) and E (CurveDir=+3) bends RIGHT (+Z when attacking +X).
+	sLeft, _ := shootLook(math.Pi/2, 0.05, -3, 0.75)
+	if sLeft.Ball.SpinY >= 0 || sLeft.Ball.ShotType != protocol.ShotCurler {
+		t.Fatalf("expected negative SpinY and ShotCurler for Q curve left, got spinY=%.2f type=%q", sLeft.Ball.SpinY, sLeft.Ball.ShotType)
 	}
-	if math.Abs(sEarly.Ball.VZ) < 0.35 {
-		t.Fatalf("expected nonzero scatter on early yellow power shot, got VZ=%.3f", sEarly.Ball.VZ)
+	for i := 0; i < 8; i++ {
+		sLeft.Step(testDt)
 	}
-	if math.Abs(sLateY.Ball.VZ) < 0.35 {
-		t.Fatalf("expected nonzero scatter on late yellow power shot, got VZ=%.3f", sLateY.Ball.VZ)
-	}
-
-	// Curler spin: Yellow (0.45 and 0.91) has lower SpinY magnitude than Green (0.75).
-	sCurlE, _ := shootAtNorm(0.45, protocol.ShotCurler, 0.8)
-	sCurlG, _ := shootAtNorm(0.75, protocol.ShotCurler, 0.8)
-	sCurlL, _ := shootAtNorm(0.91, protocol.ShotCurler, 0.8)
-	if !(math.Abs(sCurlE.Ball.SpinY) < math.Abs(sCurlG.Ball.SpinY) && math.Abs(sCurlL.Ball.SpinY) < math.Abs(sCurlG.Ball.SpinY)) {
-		t.Fatalf("expected yellow curler spin (early=%.2f lateY=%.2f) < green (%.2f)",
-			math.Abs(sCurlE.Ball.SpinY), math.Abs(sCurlL.Ball.SpinY), math.Abs(sCurlG.Ball.SpinY))
+	if sLeft.Ball.VZ >= -1.0 || sLeft.Ball.Z >= -0.2 {
+		t.Fatalf("expected Q curve shot to bend LEFT (-Z), got z=%.2f vz=%.2f", sLeft.Ball.Z, sLeft.Ball.VZ)
 	}
 
-	// Chip arc: Yellow chip launches shallower (lower VY) than Green chip.
-	sChipE, _ := shootAtNorm(0.45, protocol.ShotChip, 0.0)
-	sChipG, _ := shootAtNorm(0.75, protocol.ShotChip, 0.0)
-	if sChipE.Ball.VY >= sChipG.Ball.VY {
-		t.Fatalf("expected yellow chip VY (%.2f) < green chip VY (%.2f)", sChipE.Ball.VY, sChipG.Ball.VY)
+	sRight, _ := shootLook(math.Pi/2, 0.05, 3, 0.75)
+	if sRight.Ball.SpinY <= 0 || sRight.Ball.ShotType != protocol.ShotCurler {
+		t.Fatalf("expected positive SpinY and ShotCurler for E curve right, got spinY=%.2f type=%q", sRight.Ball.SpinY, sRight.Ball.ShotType)
+	}
+	for i := 0; i < 8; i++ {
+		sRight.Step(testDt)
+	}
+	if sRight.Ball.VZ <= 1.0 || sRight.Ball.Z <= 0.2 {
+		t.Fatalf("expected E curve shot to bend RIGHT (+Z), got z=%.2f vz=%.2f", sRight.Ball.Z, sRight.Ball.VZ)
+	}
+
+	// 4. RMB quick-tap Lob lifts smoothly with clamp(LobMinUpVel*(0.72+0.35*t) + max(0, pitchLift)*7.0, 8.5, 16.5)
+	// and lightly leads an aligned teammate without any blunder.
+	var lobEvents []protocol.EventMsg
+	sLob := newTestSim(&lobEvents)
+	p1 := sLob.AddPlayer("p1", "Red1", 0, "none")
+	mate := sLob.AddPlayer("p2", "Red2", 0, "none")
+	p1.X, p1.Z = 0, 0
+	mate.X, mate.Z = 14, 3.0 // within ±25° of +X
+	sLob.Ball.Owner = p1.ID
+	sLob.SetInput(p1.ID, protocol.InputMsg{
+		HasLookAim:  true,
+		AimYaw:      math.Pi / 2,
+		AimPitch:    0.1,
+		LobPressed:  true,
+		LobHeld:     true,
+		LobReleased: true,
+	})
+	sLob.Step(testDt)
+	if sLob.Ball.ShotType != protocol.ShotLob {
+		t.Fatalf("expected ShotLob, got %q", sLob.Ball.ShotType)
+	}
+	if sLob.Ball.VY < 7.8 || sLob.Ball.VY > 16.5 {
+		t.Fatalf("expected quick-tap lob VY in [7.8, 16.5] after 1 tick gravity, got %.2f", sLob.Ball.VY)
+	}
+	if sLob.Ball.VZ <= 0.5 {
+		t.Fatalf("expected quick-tap lob to lightly lead aligned teammate at +Z, got vz=%.2f", sLob.Ball.VZ)
+	}
+	if _, bl := hasEvent(lobEvents, protocol.EventShotBlunder); bl {
+		t.Fatal("quick-tap RMB lob must not trigger awful_early blunder")
+	}
+
+	// 5. R cancels charge with zero blunder.
+	var cancelEvents []protocol.EventMsg
+	sCancel := newTestSim(&cancelEvents)
+	pc := sCancel.AddPlayer("p1", "Red", 0, "none")
+	sCancel.Ball.Owner = pc.ID
+	pc.Charging = true
+	pc.Charge = 0.5
+	sCancel.SetInput(pc.ID, protocol.InputMsg{CancelPressed: true, ShootReleased: true})
+	sCancel.Step(testDt)
+	if pc.Charging || pc.Charge != 0 || sCancel.Ball.Owner != pc.ID {
+		t.Fatalf("expected R to cancel charge cleanly while keeping ball, charging=%v charge=%.2f owner=%q",
+			pc.Charging, pc.Charge, sCancel.Ball.Owner)
+	}
+	if _, bl := hasEvent(cancelEvents, protocol.EventShotBlunder); bl {
+		t.Fatal("cancel charge must not emit blunder")
+	}
+}
+
+func TestJumpAerialHeaderAndFreeBallVolley(t *testing.T) {
+	// 1. Space launches player upward and mid-air collision emits EventHeader along AimYaw.
+	var events []protocol.EventMsg
+	s := newTestSim(&events)
+	s.Goalies[1] = nil
+	p := s.AddPlayer("p1", "Red", 0, "none")
+	p.X, p.Z, p.Rot = 0, 0, math.Pi/2
+	s.Ball = Ball{
+		X: 25, Y: 5.0, Z: 25, Active: true, LastTouchTeam: -1, PrevTouchTeam: -1,
+	}
+
+	s.SetInput(p.ID, protocol.InputMsg{JumpPressed: true, HasLookAim: true, AimYaw: math.Pi / 2, AimPitch: 0.2})
+	s.Step(testDt)
+	if p.Y <= 0.1 || p.VY <= 0 {
+		t.Fatalf("expected jump to lift player off ground, got Y=%.2f VY=%.2f", p.Y, p.VY)
+	}
+	snap := s.Snapshot()
+	if snap.Players[0].Y != p.Y || snap.Players[0].VY != p.VY {
+		t.Fatalf("expected Snapshot to include player Y/VY, got (%f,%f)", snap.Players[0].Y, snap.Players[0].VY)
+	}
+
+	// Bring airborne ball right to player's head height.
+	p.Y = 0.9
+	p.VY = 1.0
+	s.Ball = Ball{
+		X: p.X + 0.5, Y: p.Y + 1.55, Z: p.Z,
+		VX: -6.0, VY: 0.5, VZ: 0.0,
+		Active: true, LastTouchTeam: 1, PrevTouchTeam: -1,
+	}
+	s.Step(testDt)
+	hEv, ok := hasEvent(events, protocol.EventHeader)
+	if !ok || hEv.PlayerID != p.ID || hEv.BannerText != "HEADER!" {
+		t.Fatalf("expected EventHeader with HEADER!, got ok=%v ev=%+v", ok, hEv)
+	}
+	if s.Ball.VX < 24.0 || s.Ball.VY < 5.0 {
+		t.Fatalf("expected aerial header redirected along +X at ~28 m/s with loft, got vel=(%.2f,%.2f,%.2f)",
+			s.Ball.VX, s.Ball.VY, s.Ball.VZ)
+	}
+
+	// 2. Option A Free-Ball Volley Reach: can charge and kick free ball within 2.6m, cannot beyond 2.6m.
+	var vEvents []protocol.EventMsg
+	sv := newTestSim(&vEvents)
+	sv.Goalies[1] = nil
+	pv := sv.AddPlayer("p1", "Red", 0, "none")
+	pv.X, pv.Z = 0, 0
+	sv.Ball = Ball{
+		X: 2.3, Y: 1.9, Z: 0, // outside dribbleSnap (1.65m) and above magnet height, inside KickReachRadius (2.6m)
+		Active: true, LastTouchTeam: -1, PrevTouchTeam: -1,
+	}
+	for i := 0; i < 16; i++ {
+		sv.SetInput(pv.ID, protocol.InputMsg{
+			HasLookAim:   true,
+			AimYaw:       math.Pi / 2,
+			AimPitch:     0.1,
+			ShootPressed: i == 0,
+			ShootHeld:    true,
+		})
+		sv.Step(testDt)
+	}
+	sv.SetInput(pv.ID, protocol.InputMsg{
+		HasLookAim:    true,
+		AimYaw:        math.Pi / 2,
+		AimPitch:      0.1,
+		ShootReleased: true,
+	})
+	sv.Step(testDt)
+	if _, ok := hasEvent(vEvents, protocol.EventKick); !ok {
+		t.Fatalf("expected free-ball volley kick within 2.6m, ball=(%.2f,%.2f) vel=(%.2f,%.2f)",
+			sv.Ball.X, sv.Ball.Y, sv.Ball.VX, sv.Ball.VZ)
+	}
+	if sv.Ball.VX < 25.0 {
+		t.Fatalf("expected strong free-ball volley velocity along +X, got vx=%.2f", sv.Ball.VX)
+	}
+}
+
+func TestManualRagdollFlopAndBallDeflection(t *testing.T) {
+	var events []protocol.EventMsg
+	s := newTestSim(&events)
+	p := s.AddPlayer("p1", "Red", 0, "none")
+	p.X, p.Z, p.Rot = 0, 0, math.Pi/2
+	s.Ball = Ball{
+		X: 2.4, Y: 0.48, Z: 0,
+		VX: -8.0, VY: 0, VZ: 0,
+		Active: true, LastTouchID: "other", LastTouchTeam: 1, PrevTouchTeam: -1,
+	}
+
+	s.SetInput(p.ID, protocol.InputMsg{RagdollPressed: true, HasLookAim: true, AimYaw: math.Pi / 2})
+	s.Step(testDt)
+
+	if p.State != protocol.StateRagdoll || !p.Ragdoll || p.RagdollSpin <= 0 {
+		t.Fatalf("expected StateRagdoll with Ragdoll=true and spin, got state=%s ragdoll=%v spin=%.2f",
+			p.State, p.Ragdoll, p.RagdollSpin)
+	}
+	if p.Y <= 0.05 || p.VX < 9.0 {
+		t.Fatalf("expected upward launch and forward dive burst on G flop, got Y=%.2f VX=%.2f", p.Y, p.VX)
+	}
+	if _, ok := hasEvent(events, protocol.EventRagdoll); !ok {
+		t.Fatal("expected EventRagdoll on manual ragdoll flop")
+	}
+
+	// Step through flop and verify body deflects the incoming ball + claims touch,
+	// then cleanly resets Ragdoll on recovery to StateNormal.
+	deflected := false
+	for i := 0; i < 65; i++ {
+		s.Step(testDt)
+		if s.Ball.LastTouchID == p.ID && s.Ball.VX > 0 {
+			deflected = true
+		}
+		if p.State == protocol.StateNormal {
+			break
+		}
+	}
+	if !deflected {
+		t.Fatalf("expected ragdoll body to deflect incoming ball and record touch, lastTouch=%q vx=%.2f",
+			s.Ball.LastTouchID, s.Ball.VX)
+	}
+	if p.State != protocol.StateNormal || p.Ragdoll || p.RagdollSpin != 0 {
+		t.Fatalf("expected clean recovery from ragdoll, got state=%s ragdoll=%v spin=%.2f",
+			p.State, p.Ragdoll, p.RagdollSpin)
+	}
+
+	// Rocket Ball (> 44 m/s) hitting a non-shooter knocks them into StateRagdoll.
+	var rEvents []protocol.EventMsg
+	sr := newTestSim(&rEvents)
+	shooter := sr.AddPlayer("sh", "Red", 0, "none")
+	target := sr.AddPlayer("tg", "Blue", 1, "none")
+	shooter.X, shooter.Z = -10, 0
+	target.X, target.Z = 6, 0
+	sr.Ball = Ball{
+		X: 4.5, Y: 1.0, Z: 0,
+		VX: 46.0, VY: 0, VZ: 0,
+		FlightTime: 0.2, Active: true,
+		LastTouchID: shooter.ID, LastTouchTeam: 0, PrevTouchTeam: -1,
+	}
+	sr.Step(testDt)
+	if target.State != protocol.StateRagdoll || !target.Ragdoll {
+		t.Fatalf("expected rocket ball impact to trigger StateRagdoll, got state=%s ragdoll=%v", target.State, target.Ragdoll)
+	}
+	if _, ok := hasEvent(rEvents, protocol.EventRagdoll); !ok {
+		t.Fatal("expected EventRagdoll on rocket ball impact")
+	}
+}
+
+func TestSlideTackleFlattensOpposingGoalie(t *testing.T) {
+	// 1. Sliding into a normal opposing keeper blasts/stuns them into the net and awards +25 Super.
+	var events []protocol.EventMsg
+	s := newTestSim(&events)
+	attacker := s.AddPlayer("p1", "Red", 0, "none")
+	g := s.Goalies[1]
+	attacker.X, attacker.Z, attacker.Rot = g.X-3.2, g.Z, math.Pi/2
+	s.Ball.Active = false
+
+	s.SetInput(attacker.ID, protocol.InputMsg{SlidePressed: true, DX: 1, DZ: 0})
+	for i := 0; i < 8 && g.State != protocol.GoalieStunned; i++ {
+		s.Step(testDt)
+	}
+	if g.State != protocol.GoalieStunned {
+		t.Fatalf("expected opposing goalie STUNNED after slide tackle, got %s (dist=%.2f)",
+			g.State, math.Hypot(g.X-attacker.X, g.Z-attacker.Z))
+	}
+	if g.VX <= 10.0 {
+		t.Fatalf("expected goalie blasted toward Blue net (VX>10), got VX=%.2f", g.VX)
+	}
+	if attacker.State != protocol.StateNormal || !attacker.SlideHitSomething {
+		t.Fatalf("expected attacker to exit slide cleanly, state=%s hit=%v", attacker.State, attacker.SlideHitSomething)
+	}
+	if attacker.Super != s.Cfg.DribbleAndShot.SuperGainOnShove {
+		t.Fatalf("expected attacker super=%f, got %f", s.Cfg.DribbleAndShot.SuperGainOnShove, attacker.Super)
+	}
+	if _, ok := hasEvent(events, protocol.EventGoalieBlasted); !ok {
+		t.Fatal("expected goalie_blasted event from slide tackle")
+	}
+
+	// 2. Keeper in GoalieRage stays immune to slide tackles.
+	events = nil
+	s2 := newTestSim(&events)
+	att2 := s2.AddPlayer("p1", "Red", 0, "none")
+	g2 := s2.Goalies[1]
+	g2.State = protocol.GoalieRage
+	g2.RageTimer = 3.0
+	g2.Stamina = s2.Cfg.Goalie.MaxStamina
+	g2.RageHitCooldowns[att2.ID] = 1.0
+	att2.X, att2.Z, att2.Rot = g2.X-3.0, g2.Z, math.Pi/2
+	s2.Ball.Active = false
+
+	s2.SetInput(att2.ID, protocol.InputMsg{SlidePressed: true, DX: 1, DZ: 0})
+	for i := 0; i < 8; i++ {
+		s2.Step(testDt)
+	}
+	if g2.State != protocol.GoalieRage || g2.Stamina != s2.Cfg.Goalie.MaxStamina {
+		t.Fatalf("expected GoalieRage to stay immune to slide tackle, got state=%s stamina=%.1f", g2.State, g2.Stamina)
+	}
+	if _, ok := hasEvent(events, protocol.EventGoalieBlasted); ok {
+		t.Fatal("did not expect goalie_blasted event while keeper is in GoalieRage")
+	}
+}
+
+func TestBotAISteersAndShoots(t *testing.T) {
+	var events []protocol.EventMsg
+	s := newTestSim(&events)
+	bot := s.AddPlayer("bot1", "BotMessi", 0, "crown")
+	bot.IsBot = true
+	bot.X, bot.Z, bot.Rot = 25.0, 0.0, math.Pi/2
+	s.Ball.Owner = bot.ID
+	s.Ball.X, s.Ball.Z = bot.X+1.2, bot.Z
+
+	kicked := false
+	startX := bot.X
+	for i := 0; i < 150; i++ {
+		s.Step(testDt)
+		if _, ok := hasEvent(events, protocol.EventKick); ok {
+			kicked = true
+			break
+		}
+	}
+	if bot.X <= startX+5.0 {
+		t.Fatalf("expected bot to dribble forward toward goal, startX=%.2f endX=%.2f", startX, bot.X)
+	}
+	if !kicked {
+		t.Fatalf("expected bot to automatically charge and fire a shot, bot=(%.2f,%.2f) charging=%v owner=%q",
+			bot.X, bot.Z, bot.Charging, s.Ball.Owner)
+	}
+	if s.Ball.VX <= 15.0 {
+		t.Fatalf("expected bot shot launched toward opposing goal (+X), got vel=(%.2f,%.2f)", s.Ball.VX, s.Ball.VZ)
+	}
+}
+
+func TestCurveDialLevelsIncreaseBendProportionally(t *testing.T) {
+	shootWithCurve := func(curveDir int, normCharge float64) (spinY, zAfter, vzAfter float64, clampedDir int, perfect bool) {
+		s := newTestSim(nil)
+		s.Goalies[1] = nil
+		p := s.AddPlayer("p1", "Red", 0, "none")
+		p.X, p.Z, p.Rot = -20.0, 0.0, math.Pi/2
+		s.Ball.Owner = p.ID
+		p.Charging = true
+		p.Charge = normCharge * s.Cfg.DribbleAndShot.ShotChargeTimeSec
+		s.SetInput(p.ID, protocol.InputMsg{
+			HasLookAim:    true,
+			AimYaw:        math.Pi / 2,
+			AimPitch:      0.08,
+			CurveDir:      curveDir,
+			ShootReleased: true,
+		})
+		clampedDir = p.CurveDir
+		s.Step(testDt)
+		spinY = s.Ball.SpinY
+		perfect = s.Ball.Perfect && s.Ball.WasPerfect
+		for i := 0; i < 12; i++ {
+			s.Step(testDt)
+		}
+		return spinY, s.Ball.Z, s.Ball.VZ, clampedDir, perfect
+	}
+
+	// Out-of-range values clamp cleanly to [-5, +5].
+	_, _, _, minClamp, _ := shootWithCurve(-9, 0.70)
+	_, _, _, maxClamp, _ := shootWithCurve(9, 0.70)
+	if minClamp != -5 || maxClamp != 5 {
+		t.Fatalf("expected CurveDir clamped to [-5, 5], got (%d, %d)", minClamp, maxClamp)
+	}
+
+	// Leftward curve dial: -1, -3, -5 produce strictly increasing leftward (-Z) bend.
+	spinL1, zL1, vzL1, _, perfL1 := shootWithCurve(-1, 0.70)
+	spinL3, zL3, vzL3, _, perfL3 := shootWithCurve(-3, 0.70)
+	spinL5, zL5, vzL5, _, perfL5 := shootWithCurve(-5, 0.70)
+
+	if !(spinL5 < spinL3 && spinL3 < spinL1 && spinL1 < 0) {
+		t.Fatalf("expected strictly more negative SpinY for -1/-3/-5, got %.2f / %.2f / %.2f", spinL1, spinL3, spinL5)
+	}
+	if !(zL5 < zL3 && zL3 < zL1 && zL1 < 0) {
+		t.Fatalf("expected strictly increasing leftward (-Z) displacement for -1/-3/-5, got %.3f / %.3f / %.3f", zL1, zL3, zL5)
+	}
+	if !(vzL5 < vzL3 && vzL3 < vzL1 && vzL1 < 0) {
+		t.Fatalf("expected strictly increasing leftward (-Z) velocity for -1/-3/-5, got %.3f / %.3f / %.3f", vzL1, vzL3, vzL5)
+	}
+	if perfL1 || !perfL3 || !perfL5 {
+		t.Fatalf("expected Perfect only for strong curve (>=3) at t=0.70, got -1:%v -3:%v -5:%v", perfL1, perfL3, perfL5)
+	}
+
+	// Rightward curve dial: +1, +3, +5 produce strictly increasing rightward (+Z) bend.
+	spinR1, zR1, vzR1, _, perfR1 := shootWithCurve(1, 0.70)
+	spinR3, zR3, vzR3, _, perfR3 := shootWithCurve(3, 0.70)
+	spinR5, zR5, vzR5, _, perfR5 := shootWithCurve(5, 0.70)
+
+	if !(0 < spinR1 && spinR1 < spinR3 && spinR3 < spinR5) {
+		t.Fatalf("expected strictly more positive SpinY for +1/+3/+5, got %.2f / %.2f / %.2f", spinR1, spinR3, spinR5)
+	}
+	if !(0 < zR1 && zR1 < zR3 && zR3 < zR5) {
+		t.Fatalf("expected strictly increasing rightward (+Z) displacement for +1/+3/+5, got %.3f / %.3f / %.3f", zR1, zR3, zR5)
+	}
+	if !(0 < vzR1 && vzR1 < vzR3 && vzR3 < vzR5) {
+		t.Fatalf("expected strictly increasing rightward (+Z) velocity for +1/+3/+5, got %.3f / %.3f / %.3f", vzR1, vzR3, vzR5)
+	}
+	if perfR1 || !perfR3 || !perfR5 {
+		t.Fatalf("expected Perfect only for strong curve (>=3) at t=0.70, got +1:%v +3:%v +5:%v", perfR1, perfR3, perfR5)
+	}
+
+	// Exact symmetry between left and right dial steps.
+	if math.Abs(zL5+zR5) > 1e-6 || math.Abs(zL3+zR3) > 1e-6 || math.Abs(zL1+zR1) > 1e-6 {
+		t.Fatalf("expected symmetric left/right bend, got L=(%.3f,%.3f,%.3f) R=(%.3f,%.3f,%.3f)",
+			zL1, zL3, zL5, zR1, zR3, zR5)
 	}
 }

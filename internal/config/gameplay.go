@@ -28,10 +28,11 @@ type PitchConfig struct {
 	CornerBevel   float64 `json:"cornerBevel"`
 	GoalHalfWidth float64 `json:"goalHalfWidth"`
 	GoalHeight    float64 `json:"goalHeight"`
+	GoalDepth     float64 `json:"goalDepth"`
 	WallBounce    float64 `json:"wallBounce"`
 }
 
-// PlayerConfig controls player collider, movement, and turbo stamina.
+// PlayerConfig controls player collider, movement, jump/ragdoll physics, and turbo stamina.
 type PlayerConfig struct {
 	Radius             float64 `json:"radius"`
 	RunSpeed           float64 `json:"runSpeed"`
@@ -42,6 +43,10 @@ type PlayerConfig struct {
 	TurboDrainPerSec   float64 `json:"turboDrainPerSec"`
 	TurboRegenPerSec   float64 `json:"turboRegenPerSec"`
 	TurboRegenDelaySec float64 `json:"turboRegenDelaySec"`
+	JumpVel            float64 `json:"jumpVel"`
+	Gravity            float64 `json:"gravity"`
+	RagdollBounce      float64 `json:"ragdollBounce"`
+	ManualRagdollSec   float64 `json:"manualRagdollSec"`
 }
 
 // BossModeConfig controls 2v1 solo boss player multipliers.
@@ -59,6 +64,7 @@ type DribbleAndShotConfig struct {
 	BallGroundBounce    float64 `json:"ballGroundBounce"`
 	DribbleSnapRadius   float64 `json:"dribbleSnapRadius"`
 	DribbleOffset       float64 `json:"dribbleOffset"`
+	KickReachRadius     float64 `json:"kickReachRadius"`
 	StealImmunitySec    float64 `json:"stealImmunitySec"`
 	MinShotSpeed        float64 `json:"minShotSpeed"`
 	MaxShotSpeed        float64 `json:"maxShotSpeed"`
@@ -74,8 +80,11 @@ type DribbleAndShotConfig struct {
 	YellowScatterMeters float64 `json:"yellowScatterMeters"`
 	CurlerSpin          float64 `json:"curlerSpin"`
 	TrivelaSpin         float64 `json:"trivelaSpin"`
+	CurveSpinStrength   float64 `json:"curveSpinStrength"`
 	ChipArcVel          float64 `json:"chipArcVel"`
 	ChipSpeedMult       float64 `json:"chipSpeedMult"`
+	LobSpeedMult        float64 `json:"lobSpeedMult"`
+	LobMinUpVel         float64 `json:"lobMinUpVel"`
 	GoalAimSweepSpeed   float64 `json:"goalAimSweepSpeed"`
 	PassSpeed           float64 `json:"passSpeed"`
 	MegaShotSpeed       float64 `json:"megaShotSpeed"`
@@ -198,23 +207,28 @@ func Default() GameplayConfig {
 			FriendlyFirePostGoal:    true,
 		},
 		Pitch: PitchConfig{
-			HalfLength:    24.0,
-			HalfWidth:     14.0,
-			CornerBevel:   4.0,
-			GoalHalfWidth: 4.5,
-			GoalHeight:    3.8,
-			WallBounce:    0.85,
+			HalfLength:    90.0,
+			HalfWidth:     56.0,
+			CornerBevel:   5.0,
+			GoalHalfWidth: 8.0,
+			GoalHeight:    6.0,
+			GoalDepth:     5.0,
+			WallBounce:    0.78,
 		},
 		Player: PlayerConfig{
 			Radius:             0.85,
 			RunSpeed:           12.5,
-			TurboSpeed:         19.0,
-			Accel:              75.0,
+			TurboSpeed:         18.5,
+			Accel:              65.0,
 			Friction:           0.84,
 			TurboMax:           100.0,
 			TurboDrainPerSec:   42.0,
 			TurboRegenPerSec:   26.0,
 			TurboRegenDelaySec: 0.45,
+			JumpVel:            11.5,
+			Gravity:            28.0,
+			RagdollBounce:      0.52,
+			ManualRagdollSec:   1.65,
 		},
 		BossMode: BossModeConfig{
 			Scale:                    1.35,
@@ -223,55 +237,59 @@ func Default() GameplayConfig {
 			StunDurationMultiplier:   0.7,
 		},
 		DribbleAndShot: DribbleAndShotConfig{
-			BallRadius:          0.6,
+			BallRadius:          0.34,
 			BallGravity:         24.0,
 			BallGroundBounce:    0.65,
-			DribbleSnapRadius:   1.75,
-			DribbleOffset:       1.35,
+			DribbleSnapRadius:   1.65,
+			DribbleOffset:       1.20,
+			KickReachRadius:     2.8,
 			StealImmunitySec:    0.45,
-			MinShotSpeed:        22.0,
-			MaxShotSpeed:        40.0,
+			MinShotSpeed:        30.0,
+			MaxShotSpeed:        57.0,
 			ShotChargeTimeSec:   0.72,
 			AwfulEarlyEnd:       0.24,
 			GreenZoneStart:      0.64,
 			GreenZoneEnd:        0.88,
-			GreenPowerBonus:     1.28,
-			GreenCurveBonus:     1.65,
+			GreenPowerBonus:     1.22,
+			GreenCurveBonus:     1.30,
 			OverchargeThreshold: 0.94,
 			YellowPowerMult:     0.82,
 			YellowCurveMult:     0.62,
 			YellowScatterMeters: 1.25,
-			CurlerSpin:          22.0,
-			TrivelaSpin:         27.0,
+			CurlerSpin:          10.5,
+			TrivelaSpin:         12.5,
+			CurveSpinStrength:   22.5,
 			ChipArcVel:          14.2,
 			ChipSpeedMult:       0.56,
+			LobSpeedMult:        0.65,
+			LobMinUpVel:         11.5,
 			GoalAimSweepSpeed:   2.4,
-			PassSpeed:           25.0,
-			MegaShotSpeed:       52.0,
+			PassSpeed:           38.0,
+			MegaShotSpeed:       78.0,
 			SuperGainOnShove:    25.0,
 			SuperGainOnPass:     15.0,
 			SuperGainOnGoal:     30.0,
 		},
 		Shove: ShoveConfig{
-			Range:                2.4,
+			Range:                2.6,
 			ConeHalfAngleDeg:     55.0,
-			LungeSpeed:           21.0,
+			LungeSpeed:           18.0,
 			KnockbackSpeed:       22.0,
-			StunDurationSec:      0.85,
+			StunDurationSec:      1.35,
 			CooldownSec:          0.75,
 			BallPopUpVel:         6.5,
 			DiveTurboCost:        25.0,
-			DiveSpeed:            28.0,
+			DiveSpeed:            25.0,
 			DiveDurationSec:      0.32,
 			DiveKnockbackSpeed:   30.0,
-			DiveStunDurationSec:  1.15,
+			DiveStunDurationSec:  1.85,
 			DiveWhiffRecoverySec: 0.55,
 			BowlingMinSpeed:      12.0,
 			BowlingTransferRatio: 0.75,
 		},
 		Goalie: GoalieConfig{
-			Radius:             1.0,
-			MoveSpeed:          10.5,
+			Radius:             1.35,
+			MoveSpeed:          11.5,
 			MaxStamina:         100.0,
 			StaminaRegenPerSec: 8.0,
 			NormalShotDamage:   35.0,
@@ -282,17 +300,17 @@ func Default() GameplayConfig {
 			RageDurationSec:    3.5,
 			RageTriggerRadius:  2.2,
 			RageKnockbackSpeed: 32.0,
-			ReachHeight:        2.25,
-			CentralReachHeight: 3.15,
-			DiveReachHeight:    2.70,
+			ReachHeight:        3.4,
+			CentralReachHeight: 4.5,
+			DiveReachHeight:    4.0,
 			ReactionDelaySec:   0.14,
-			Accel:              42.0,
-			RushOutDist:        10.5,
-			DiveSpeed:          16.5,
+			Accel:              44.0,
+			RushOutDist:        22.0,
+			DiveSpeed:          19.0,
 			DiveRecoverySec:    0.45,
 		},
 		Skills: SkillsConfig{
-			JukeSpeed:              24.0,
+			JukeSpeed:              18.0,
 			JukeDurationSec:        0.22,
 			JukeTurboCost:          15.0,
 			JukeCooldownSec:        0.9,
@@ -303,12 +321,12 @@ func Default() GameplayConfig {
 			FlickHurdleDurationSec: 0.38,
 			FlickTurboCost:         15.0,
 			FlickCooldownSec:       1.2,
-			SlideSpeed:             24.5,
-			SlideDurationSec:       0.34,
-			SlideRecoverySec:       0.42,
+			SlideSpeed:             16.5,
+			SlideDurationSec:       0.24,
+			SlideRecoverySec:       0.32,
 			SlideTurboCost:         15.0,
 			SlideCooldownSec:       1.1,
-			SlideTripStunSec:       0.7,
+			SlideTripStunSec:       2.1,
 			JockeySpeedMult:        0.74,
 			JockeyInterceptRadius:  1.85,
 			JockeySuperGain:        20.0,
@@ -385,6 +403,7 @@ func (c *GameplayConfig) ValidateAndClamp() {
 		c.Pitch.GoalHalfWidth = maxGoalHalf
 	}
 	c.Pitch.GoalHeight = positiveOrDefault(c.Pitch.GoalHeight, def.Pitch.GoalHeight)
+	c.Pitch.GoalDepth = positiveOrDefault(c.Pitch.GoalDepth, def.Pitch.GoalDepth)
 	if isInvalidFloat(c.Pitch.WallBounce) || c.Pitch.WallBounce <= 0 {
 		c.Pitch.WallBounce = def.Pitch.WallBounce
 	} else if c.Pitch.WallBounce > 2.0 {
@@ -407,6 +426,16 @@ func (c *GameplayConfig) ValidateAndClamp() {
 	c.Player.TurboDrainPerSec = clampNonNeg(c.Player.TurboDrainPerSec, def.Player.TurboDrainPerSec)
 	c.Player.TurboRegenPerSec = clampNonNeg(c.Player.TurboRegenPerSec, def.Player.TurboRegenPerSec)
 	c.Player.TurboRegenDelaySec = clampNonNeg(c.Player.TurboRegenDelaySec, def.Player.TurboRegenDelaySec)
+	c.Player.JumpVel = positiveOrDefault(c.Player.JumpVel, def.Player.JumpVel)
+	c.Player.Gravity = positiveOrDefault(c.Player.Gravity, def.Player.Gravity)
+	if isInvalidFloat(c.Player.RagdollBounce) {
+		c.Player.RagdollBounce = def.Player.RagdollBounce
+	} else if c.Player.RagdollBounce < 0 {
+		c.Player.RagdollBounce = 0
+	} else if c.Player.RagdollBounce >= 1.0 {
+		c.Player.RagdollBounce = 0.99
+	}
+	c.Player.ManualRagdollSec = positiveOrDefault(c.Player.ManualRagdollSec, def.Player.ManualRagdollSec)
 
 	// BossMode
 	c.BossMode.Scale = positiveOrDefault(c.BossMode.Scale, def.BossMode.Scale)
@@ -426,6 +455,7 @@ func (c *GameplayConfig) ValidateAndClamp() {
 	}
 	c.DribbleAndShot.DribbleSnapRadius = positiveOrDefault(c.DribbleAndShot.DribbleSnapRadius, def.DribbleAndShot.DribbleSnapRadius)
 	c.DribbleAndShot.DribbleOffset = positiveOrDefault(c.DribbleAndShot.DribbleOffset, def.DribbleAndShot.DribbleOffset)
+	c.DribbleAndShot.KickReachRadius = positiveOrDefault(c.DribbleAndShot.KickReachRadius, def.DribbleAndShot.KickReachRadius)
 	c.DribbleAndShot.StealImmunitySec = clampNonNeg(c.DribbleAndShot.StealImmunitySec, def.DribbleAndShot.StealImmunitySec)
 	c.DribbleAndShot.MinShotSpeed = positiveOrDefault(c.DribbleAndShot.MinShotSpeed, def.DribbleAndShot.MinShotSpeed)
 	c.DribbleAndShot.MaxShotSpeed = positiveOrDefault(c.DribbleAndShot.MaxShotSpeed, def.DribbleAndShot.MaxShotSpeed)
@@ -473,12 +503,19 @@ func (c *GameplayConfig) ValidateAndClamp() {
 	}
 	c.DribbleAndShot.CurlerSpin = clampNonNeg(c.DribbleAndShot.CurlerSpin, def.DribbleAndShot.CurlerSpin)
 	c.DribbleAndShot.TrivelaSpin = clampNonNeg(c.DribbleAndShot.TrivelaSpin, def.DribbleAndShot.TrivelaSpin)
+	c.DribbleAndShot.CurveSpinStrength = clampNonNeg(c.DribbleAndShot.CurveSpinStrength, def.DribbleAndShot.CurveSpinStrength)
 	c.DribbleAndShot.ChipArcVel = positiveOrDefault(c.DribbleAndShot.ChipArcVel, def.DribbleAndShot.ChipArcVel)
 	if isInvalidFloat(c.DribbleAndShot.ChipSpeedMult) || c.DribbleAndShot.ChipSpeedMult <= 0 {
 		c.DribbleAndShot.ChipSpeedMult = def.DribbleAndShot.ChipSpeedMult
 	} else if c.DribbleAndShot.ChipSpeedMult > 1.5 {
 		c.DribbleAndShot.ChipSpeedMult = 1.5
 	}
+	if isInvalidFloat(c.DribbleAndShot.LobSpeedMult) || c.DribbleAndShot.LobSpeedMult <= 0 {
+		c.DribbleAndShot.LobSpeedMult = def.DribbleAndShot.LobSpeedMult
+	} else if c.DribbleAndShot.LobSpeedMult > 1.5 {
+		c.DribbleAndShot.LobSpeedMult = 1.5
+	}
+	c.DribbleAndShot.LobMinUpVel = positiveOrDefault(c.DribbleAndShot.LobMinUpVel, def.DribbleAndShot.LobMinUpVel)
 	c.DribbleAndShot.GoalAimSweepSpeed = positiveOrDefault(c.DribbleAndShot.GoalAimSweepSpeed, def.DribbleAndShot.GoalAimSweepSpeed)
 	c.DribbleAndShot.PassSpeed = positiveOrDefault(c.DribbleAndShot.PassSpeed, def.DribbleAndShot.PassSpeed)
 	c.DribbleAndShot.MegaShotSpeed = positiveOrDefault(c.DribbleAndShot.MegaShotSpeed, def.DribbleAndShot.MegaShotSpeed)

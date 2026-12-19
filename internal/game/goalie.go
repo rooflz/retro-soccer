@@ -45,9 +45,9 @@ func newGoalie(team int, cfg config.GameplayConfig) *Goalie {
 
 func goalieHomeXFor(team int, cfg config.GameplayConfig) float64 {
 	if team == 0 {
-		return -cfg.Pitch.HalfLength + 1.5
+		return -cfg.Pitch.HalfLength + 3.0
 	}
-	return cfg.Pitch.HalfLength - 1.5
+	return cfg.Pitch.HalfLength - 3.0
 }
 
 func (s *Sim) goalieHomeX(team int) float64 {
@@ -279,6 +279,9 @@ func (s *Sim) moveGoalieTowardAccel(g *Goalie, tx, tz, maxSpeed, accel, dt float
 	var dvx, dvz float64
 	if dist > 1e-4 {
 		desiredSpd := maxSpeed
+		if brakeSpd := math.Sqrt(2.0 * math.Max(1.0, accel) * dist); brakeSpd < desiredSpd {
+			desiredSpd = brakeSpd
+		}
 		if stopSpd := dist / math.Max(dt, 1e-4); stopSpd < desiredSpd {
 			desiredSpd = stopSpd
 		}
@@ -433,7 +436,9 @@ func (s *Sim) triggerGoalieRageBlasts(g *Goalie) {
 		p.VZ = dirZ * kb
 		p.State = protocol.StateStunned
 		p.Stun = 1.1 * s.bossStunMult(p)
+		s.launchPlayerRagdoll(p, 7.5, 14.0)
 		p.Charging = false
+		p.LobCharging = false
 		p.Charge = 0
 		p.DiveTimer = 0
 		p.DiveHitSomething = false
@@ -594,21 +599,12 @@ func (s *Sim) resolveGoalieBallCollisions() {
 			dmg := s.Cfg.Goalie.NormalShotDamage
 			if b.Fire {
 				dmg = s.Cfg.Goalie.OnFireShotDamage
-				if b.ShotType == protocol.ShotPower && b.Perfect {
-					dmg = 80.0
-				}
-			} else if b.ShotType == protocol.ShotPower {
-				if hSpd < 29.0 {
-					dmg = 22.0
-				} else if hSpd < 37.0 {
-					dmg = 38.0
-				} else if b.Perfect {
-					dmg = 75.0
-				} else {
-					dmg = 55.0
-				}
-			} else if hSpd < 26.0 {
+			} else if hSpd < 34.0 {
 				dmg = 20.0
+			} else if hSpd < 48.0 {
+				dmg = 35.0
+			} else {
+				dmg = 55.0
 			}
 			g.Stamina -= dmg
 			if g.Stamina <= 0 {

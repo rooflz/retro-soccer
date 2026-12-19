@@ -22,16 +22,16 @@ let currentRoomState = null;
 let hasJoinedRoom = false;
 let lastKnownScore = [0, 0];
 let pendingJoinPayload = null;
-let lastLocalShotReleaseMs = 0;
-let wasLocalShootHeld = false;
+let lastKnownPhase = null;
+let latestLocalPlayerSnap = null;
+let latestBallSnap = null;
 
-function greenBannerForShot(shotType) {
-  switch (shotType) {
-    case 'curler': return 'GREEN CURLER!';
-    case 'trivela': return 'GREEN TRIVELA!';
-    case 'chip': return 'GREEN CHIP!';
-    default: return 'GREEN ROCKET!';
-  }
+function canPlayerKick(playerSnap, ballSnap) {
+  if (!myPlayerId || !ballSnap) return false;
+  if (ballSnap.owner === myPlayerId) return true;
+  if (!playerSnap) return false;
+  const kickReach = (currentRoomState?.config?.dribbleAndShot?.kickReachRadius || 2.8) + 0.6;
+  return Math.hypot(ballSnap.x - playerSnap.x, ballSnap.z - playerSnap.z) <= kickReach;
 }
 
 function getTeamColorHex(team) {
@@ -116,6 +116,7 @@ const hud = new HudController({
 hud.setMuted(audio.isMuted());
 
 const input = new InputController({
+  canvasEl: scene.renderer.domElement,
   onMuteToggle: () => {
     audio.unlock();
     const muted = audio.toggleMute();
@@ -124,7 +125,33 @@ const input = new InputController({
   onLobbyToggle: () => {
     if (hasJoinedRoom) {
       hud.toggleLobby();
+      if (hud.lobbyOpen && input.isPointerLocked) {
+        try {
+          document.exitPointerLock?.();
+        } catch {
+          // Ignore exitPointerLock failures
+        }
+      }
+      input.setPointerLockEnabled(hasJoinedRoom && !hud.isBlockingUiOpen());
     }
+  },
+  onCanvasClick: () => {
+    if (hud.lobbyOpen) {
+      hud.closeLobby();
+      input.setPointerLockEnabled(hasJoinedRoom && !hud.isBlockingUiOpen());
+    }
+  },
+  onPointerLockChange: (locked) => {
+    const canKickNow = canPlayerKick(latestLocalPlayerSnap, latestBallSnap);
+    const chargeActive = (input.shootHeld || input.lobHeld) && canKickNow;
+    const maxChargeSec = Number.isFinite(currentRoomState?.config?.dribbleAndShot?.shotChargeTimeSec) &&
+      currentRoomState.config.dribbleAndShot.shotChargeTimeSec > 0.1
+      ? currentRoomState.config.dribbleAndShot.shotChargeTimeSec
+      : (input.maxChargeSec || 0.72);
+    const powerRatio = chargeActive ? Math.max(0, Math.min(1, input.chargeTime / maxChargeSec)) : 0;
+    const isMegaReady = (latestLocalPlayerSnap?.super ?? 0) >= 99.5;
+    const shotType = input.lobHeld ? 'lob' : (input.curveDir !== 0 ? 'curler' : 'power');
+    hud.updateCrosshair(input.curveDir, locked, chargeActive, powerRatio, isMegaReady, shotType);
   },
 });
 
@@ -139,6 +166,10 @@ const net = new NetClient({
   onWelcome: (msg) => {
     myPlayerId = msg.playerId || '';
     hasJoinedRoom = true;
+    currentRoomState = null;
+    lastKnownPhase = null;
+    latestLocalPlayerSnap = null;
+    latestBallSnap = null;
     entities.clear();
     input.clearHeld();
     hud.hideJoin();
@@ -148,17 +179,33 @@ const net = new NetClient({
 
   onRoomState: (roomState) => {
     const isInitialJoin = currentRoomState === null;
+    const prevPhase = lastKnownPhase;
     currentRoomState = roomState;
+    lastKnownPhase = roomState.phase || 'WARMUP';
+
+    if (roomState.map) {
+      scene.applyMap(roomState.map, roomState.config);
+    } else if (roomState.config) {
+      scene.applyConfig(roomState.config);
+    }
 
     if (roomState.config) {
-      scene.applyConfig(roomState.config);
       input.setShotConfig(roomState.config?.dribbleAndShot);
       const pitchScale = roomState.config?.mutator?.audioPitchScale;
       audio.setPitchScale(Number.isFinite(pitchScale) && pitchScale > 0 ? pitchScale : 1.0);
     }
 
+    if (isInitialJoin || (prevPhase !== 'COUNTDOWN' && roomState.phase === 'COUNTDOWN')) {
+      const me = roomState.players?.find((p) => p.id === myPlayerId);
+      input.setDefaultFacingForTeam(me?.team ?? 0);
+      input.resetSpin();
+    } else if (prevPhase !== 'GOAL' && roomState.phase === 'GOAL') {
+      input.resetSpin();
+    }
+
     entities.applyRoomState(roomState);
     hud.applyRoomState(roomState, myPlayerId, isInitialJoin);
+    input.setPointerLockEnabled(hasJoinedRoom && !hud.isBlockingUiOpen());
   },
 
   onEvent: (ev) => {
@@ -224,6 +271,7 @@ function handleGameEvent(ev) {
     }
 
     case 'goal_scored': {
+      input.resetSpin();
       if (Array.isArray(ev.score)) {
         lastKnownScore = [ev.score[0] ?? 0, ev.score[1] ?? 0];
       }
@@ -232,7 +280,7 @@ function handleGameEvent(ev) {
 
       if (!ev.isOwnGoal && (ev.isBanger || ev.isMega)) {
         audio.play('banger_goal');
-        const halfLen = currentRoomState?.config?.pitch?.halfLength || 24;
+        const halfLen = currentRoomState?.map?.pitch?.halfLength || currentRoomState?.config?.pitch?.halfLength || 90;
         const defaultGx = ev.team === 0 ? halfLen : (ev.team === 1 ? -halfLen : 0);
         const gx = Number.isFinite(ev.x) && Math.abs(ev.x) > 1 ? ev.x : defaultGx;
         const gz = Number.isFinite(ev.z) ? ev.z : 0;
@@ -339,14 +387,8 @@ function handleGameEvent(ev) {
     }
 
     case 'perfect_shot': {
-      audio.play('perfect_shot');
-      scene.triggerHitStop(35);
-      scene.triggerShake(0.32);
-      const banner = ev.bannerText || greenBannerForShot(ev.shotType);
-      hud.showBanner(banner, getPlayerName(ev.playerId), 'green', 1100);
-      if (ev.playerId === myPlayerId || (!ev.playerId && performance.now() - lastLocalShotReleaseMs < 450)) {
-        hud.notifyShotFeedback('green', ev.shotType || 'power', banner);
-      }
+      audio.play('kick');
+      scene.triggerShake(0.24);
       break;
     }
 
@@ -359,47 +401,23 @@ function handleGameEvent(ev) {
     }
 
     case 'shot_blunder': {
-      const blunderType = ev.blunderType || 'whiff';
-      audio.play(`blunder_${blunderType}`);
-      const fallbackBanner =
-        blunderType === 'shank' ? 'ROW Z!!' : (blunderType === 'trickle' ? 'SCUFFED IT!!' : 'SWING & A MISS!!');
-      const banner = ev.bannerText || fallbackBanner;
-      const shortBadge =
-        blunderType === 'shank' ? 'SHANK!' : (blunderType === 'trickle' ? 'SCUFFED!' : 'WHIFF!');
-      const isLocalBlunder = ev.playerId === myPlayerId || (!ev.playerId && performance.now() - lastLocalShotReleaseMs < 450);
-      if (isLocalBlunder) {
-        hud.notifyShotFeedback('blunder', shortBadge);
-        scene.triggerShake(0.28);
-      }
-      hud.showBanner(banner, getPlayerName(ev.playerId), 'blunder', 1200);
+      audio.play('kick');
+      scene.triggerShake(0.18);
       break;
     }
 
     case 'kick': {
       const shotType = ev.shotType || 'power';
-      const quality = ev.quality || '';
       if (shotType === 'curler') {
         audio.play('shot_curler');
       } else if (shotType === 'trivela') {
         audio.play('shot_trivela');
       } else if (shotType === 'chip') {
         audio.play('shot_chip');
-      } else if (quality === 'late') {
-        audio.play('shot_late');
       } else {
         audio.play('kick');
       }
-      scene.triggerShake(quality === 'green' ? 0.28 : 0.15);
-      const isLocalKick = ev.playerId === myPlayerId || (!ev.playerId && performance.now() - lastLocalShotReleaseMs < 450);
-      if (isLocalKick) {
-        if (quality === 'green') {
-          hud.notifyShotFeedback('green', shotType, greenBannerForShot(shotType));
-        } else if (quality === 'late') {
-          hud.notifyShotFeedback('blunder', 'LATE!');
-        } else if (quality === 'early' || quality === 'late_yellow') {
-          hud.notifyShotFeedback('yellow', quality === 'late_yellow' ? 'SLIGHT LATE' : 'YELLOW');
-        }
-      }
+      scene.triggerShake(0.18);
       break;
     }
 
@@ -437,6 +455,18 @@ function handleGameEvent(ev) {
       break;
     }
 
+    case 'ragdoll': {
+      audio.play('ragdoll');
+      break;
+    }
+
+    case 'header': {
+      audio.play('header');
+      scene.triggerShake(0.28);
+      hud.showBanner('HEADER!', getPlayerName(ev.playerId), 'cyan', 900);
+      break;
+    }
+
     case 'clutch_block': {
       audio.play('clutch_block');
       scene.triggerHitStop(55);
@@ -449,6 +479,19 @@ function handleGameEvent(ev) {
       audio.play('intercept');
       scene.triggerShake(0.3);
       hud.showBanner(ev.bannerText || 'READ LIKE A BOOK!', getPlayerName(ev.playerId), 'cyan', 1200);
+      break;
+    }
+
+    case 'control_switch': {
+      input.resetSpin();
+      if (ev.playerId) {
+        myPlayerId = ev.playerId;
+        net.setLocalPlayerId(ev.playerId);
+      }
+      scene.triggerControlSwitch();
+      audio.play('pass');
+      const nextName = getPlayerName(myPlayerId) || 'TEAMMATE';
+      hud.showToast(`CONTROLLED: ${nextName}`, false, 1400);
       break;
     }
 
@@ -509,18 +552,29 @@ function tick(nowMs) {
 
   // Fixed 30 Hz input sending when joined
   if (hasJoinedRoom && myPlayerId) {
+    input.setPointerLockEnabled(!hud.isBlockingUiOpen());
     inputAccum += frameDt;
     let steps = 0;
     while (inputAccum >= INPUT_STEP_SEC && steps < MAX_INPUT_STEPS_PER_FRAME) {
       inputAccum -= INPUT_STEP_SEC;
       steps++;
       const frame = input.sampleAndConsume(INPUT_STEP_SEC);
-      net.sendInput(frame, INPUT_STEP_SEC);
+      if (frame.jumpPressed) {
+        const st = latestLocalPlayerSnap?.state || 'NORMAL';
+        const isGrounded = (latestLocalPlayerSnap?.y ?? 0) <= 0.15 &&
+          st !== 'RAGDOLL' && st !== 'STUNNED' && st !== 'SLIDING' && st !== 'BELLY_FLOP';
+        if (isGrounded) {
+          audio.play('jump');
+        }
+      }
+      const isActivelyCharging = canPlayerKick(latestLocalPlayerSnap, latestBallSnap) && (frame.shootHeld || frame.lobHeld);
+      net.sendInput(frame, INPUT_STEP_SEC, isActivelyCharging);
     }
     if (inputAccum > INPUT_STEP_SEC * MAX_INPUT_STEPS_PER_FRAME) {
       inputAccum = 0;
     }
   } else {
+    input.setPointerLockEnabled(false);
     inputAccum = 0;
   }
 
@@ -530,45 +584,69 @@ function tick(nowMs) {
     lastKnownScore = [interpState.score[0] ?? 0, interpState.score[1] ?? 0];
   }
 
-  // Compute camera focus targets from live entity state
-  const localPos = myPlayerId
-    ? (entities.getPlayerPosition(myPlayerId) ||
-       (() => {
-         const p = interpState?.players?.find((pl) => pl.id === myPlayerId);
-         return p ? { x: p.x, z: p.z } : null;
-       })())
+  const myPlayerSnap = (myPlayerId && interpState?.players)
+    ? (interpState.players.find((pl) => pl.id === myPlayerId) || null)
     : null;
+  latestLocalPlayerSnap = myPlayerSnap;
+  latestBallSnap = interpState?.ball || null;
+
+  // Compute camera focus targets from live entity state ({ x, y, z })
+  let localPos = myPlayerId ? entities.getPlayerPosition(myPlayerId) : null;
+  if (localPos) {
+    localPos = {
+      x: localPos.x,
+      y: Number.isFinite(localPos.y) ? localPos.y : (myPlayerSnap?.y ?? 0),
+      z: localPos.z,
+    };
+  } else if (myPlayerSnap) {
+    localPos = { x: myPlayerSnap.x, y: myPlayerSnap.y ?? 0, z: myPlayerSnap.z };
+  }
   const ballPos = interpState?.ball
     ? { x: interpState.ball.x, y: interpState.ball.y, z: interpState.ball.z }
     : entities.getBallPosition();
 
+  // Drive third-person camera orbit every frame
+  scene.setCameraOrbit(input.camYaw, input.camPitch, input.camDist);
+
   // Advance scene camera/hit-stop/mega-zoom & entities
-  if (wasLocalShootHeld && !input.shootHeld) {
-    lastLocalShotReleaseMs = nowMs;
-  }
-  wasLocalShootHeld = input.shootHeld;
+  const chargeActive = input.shootHeld || input.lobHeld;
+  const shotType = input.lobHeld ? 'lob' : (input.curveDir !== 0 ? 'curler' : 'power');
+  const canKick = canPlayerKick(myPlayerSnap, interpState?.ball || null);
+  const maxChargeSec = Number.isFinite(currentRoomState?.config?.dribbleAndShot?.shotChargeTimeSec) &&
+    currentRoomState.config.dribbleAndShot.shotChargeTimeSec > 0.1
+    ? currentRoomState.config.dribbleAndShot.shotChargeTimeSec
+    : (input.maxChargeSec || 0.72);
+  const powerRatio = (chargeActive && canKick) ? Math.max(0, Math.min(1, input.chargeTime / maxChargeSec)) : 0;
+  const isMegaReady = (myPlayerSnap?.super ?? 0) >= 99.5;
 
   const phase = currentRoomState?.phase || 'WARMUP';
   const simDt = scene.update(frameDt, ballPos, localPos);
   if (interpState) {
     entities.setLocalChargePreview({
-      shootHeld: input.shootHeld,
+      active: chargeActive,
       chargeTime: input.chargeTime,
-      shotType: input.activeShotType,
-      aimZ: input.aimZ,
-      config: currentRoomState?.config || null,
+      shotType,
+      aimYaw: input.camYaw,
+      aimPitch: input.camPitch,
+      curveDir: input.curveDir,
+      isLob: input.lobHeld,
+      canKick,
+      superMeter: myPlayerSnap?.super ?? 0,
     });
     entities.update(simDt, interpState, myPlayerId, phase);
     hud.updateSnapshot(
       interpState,
       myPlayerId,
-      input.shootHeld,
+      chargeActive,
       input.chargeTime,
       currentRoomState?.config || null,
-      input.activeShotType,
-      input.aimZ
+      shotType,
+      input.curveDir,
+      canKick
     );
   }
+
+  hud.updateCrosshair(input.curveDir, input.isPointerLocked, chargeActive && canKick, powerRatio, isMegaReady, shotType);
 
   scene.render();
 
